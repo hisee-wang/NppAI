@@ -14,6 +14,7 @@ foreach ($tool in @("g++.exe", "cmake.exe", "ninja.exe")) {
   }
 }
 if (-not (Test-Path (Join-Path $Root "third_party\npp\PluginInterface.h")) -or
+    -not (Test-Path (Join-Path $Root "third_party\npp\Docking.h")) -or
     -not (Test-Path (Join-Path $Root "third_party\webview2\include\WebView2.h"))) {
   throw "SDK headers are missing. Run: .\scripts\setup.ps1 -DownloadSdk"
 }

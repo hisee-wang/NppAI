@@ -176,13 +176,23 @@ bool WebViewHost::Initialize(HWND parent) {
 }
 
 void WebViewHost::OnEnvironment(HRESULT error, ICoreWebView2Environment* environment) {
-  if (FAILED(error) || !environment) return;
+  if (FAILED(error) || !environment) {
+    OutputDebugStringW(L"[NppAI] WebView2 environment creation failed.\r\n");
+    MessageBoxW(parent_, L"WebView2 could not create its browser environment. Verify the Evergreen Runtime installation.", L"NppAI - WebView2", MB_OK | MB_ICONERROR);
+    return;
+  }
+
   env_ = environment;
   env_->AddRef();
+
   auto* handler = new ControllerHandler(this);
   HRESULT hr = env_->CreateCoreWebView2Controller(parent_, handler);
   handler->Release();
-  if (FAILED(hr)) DockPanel::Instance().PostDone(false, "WebView2 controller creation failed");
+
+  if (FAILED(hr)) {
+    OutputDebugStringW(L"[NppAI] WebView2 controller creation request failed.\r\n");
+    MessageBoxW(parent_, L"WebView2 could not create its controller window.", L"NppAI - WebView2", MB_OK | MB_ICONERROR);
+  }
 }
 
 void WebViewHost::OnController(HRESULT error, ICoreWebView2Controller* controller) {
@@ -192,12 +202,28 @@ void WebViewHost::OnController(HRESULT error, ICoreWebView2Controller* controlle
   }
   controller_ = controller;
   controller_->AddRef();
-  if (FAILED(controller_->get_CoreWebView2(&webview_)) || !webview_) return;
+
+  HRESULT hr = controller_->get_CoreWebView2(&webview_);
+  if (FAILED(hr) || !webview_) {
+    OutputDebugStringW(L"[NppAI] WebView2 get_CoreWebView2 failed.\r\n");
+    MessageBoxW(parent_, L"WebView2 controller was created, but its CoreWebView2 interface is unavailable.", L"NppAI - WebView2", MB_OK | MB_ICONERROR);
+    return;
+  }
+
   auto* messageHandler = new MessageHandler(this);
-  webview_->add_WebMessageReceived(messageHandler, &messageToken_);
+  hr = webview_->add_WebMessageReceived(messageHandler, &messageToken_);
   messageHandler->Release();
-  RECT rc{}; GetClientRect(parent_, &rc); controller_->put_Bounds(rc);
-  if (!pendingPath_.empty()) Navigate(pendingPath_);
+  if (FAILED(hr)) {
+    OutputDebugStringW(L"[NppAI] Registering WebView2 message handler failed.\r\n");
+    MessageBoxW(parent_, L"NppAI could not register the WebView2 message handler.", L"NppAI - WebView2", MB_OK | MB_ICONERROR);
+  }
+
+  RECT rc{};
+  GetClientRect(parent_, &rc);
+  controller_->put_Bounds(rc);
+
+  if (!pendingPath_.empty())
+    Navigate(pendingPath_);
 }
 
 void WebViewHost::Resize(const RECT& rc) { if (controller_) controller_->put_Bounds(rc); }

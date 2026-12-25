@@ -12,19 +12,31 @@ Copy-Item $BuildDll (Join-Path $Dest "NppAI.dll") -Force
 Copy-Item (Join-Path $Root "build\bin\WebView2Loader.dll") $Dest -Force
 if (Test-Path (Join-Path $Root "build\bin\web")) { Copy-Item (Join-Path $Root "build\bin\web") $Dest -Recurse -Force }
 
-# Copy UCRT64 runtime DLL dependencies reported by ldd.
+# Copy only MSYS2 UCRT64 runtime DLL dependencies reported by ldd.
+# Never copy Windows system DLLs (KERNEL32, USER32, ntdll, ucrtbase, etc.).
 $ldd = Join-Path $MsysRoot "usr\bin\ldd.exe"
 $cygpath = Join-Path $MsysRoot "usr\bin\cygpath.exe"
-if ((Test-Path $ldd) -and (Test-Path $cygpath)) {
+$ucrtBin = Join-Path $MsysRoot "ucrt64\bin"
+
+if ((Test-Path $ldd) -and (Test-Path $cygpath) -and (Test-Path $ucrtBin)) {
+  $ucrtRoot = [System.IO.Path]::GetFullPath($ucrtBin).TrimEnd([char]92) + [char]92
   $deps = & $ldd $BuildDll 2>$null
+
   foreach ($line in $deps) {
     if ($line -match '(?:=>\s*)?((?:[A-Za-z]:\\|/)[^\s]+\.dll)') {
       $dep = $Matches[1]
-      if ($dep.StartsWith('/')) { $dep = (& $cygpath -w $dep).Trim() }
-      if ((Test-Path $dep) -and ((Split-Path $dep -Leaf) -notin @('KERNEL32.dll','USER32.dll','ADVAPI32.dll','SHELL32.dll','ole32.dll','comctl32.dll'))) {
-        Copy-Item $dep $Dest -Force
+      if ($dep.StartsWith('/')) {
+        $dep = (& $cygpath -w $dep).Trim()
+      }
+
+      if (Test-Path $dep) {
+        $depFull = [System.IO.Path]::GetFullPath($dep)
+        if ($depFull.StartsWith($ucrtRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+          Copy-Item $depFull $Dest -Force
+        }
       }
     }
   }
 }
+
 Write-Host "Installed NppAI to $Dest. Restart Notepad++ to load it." -ForegroundColor Green

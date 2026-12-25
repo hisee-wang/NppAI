@@ -21,7 +21,7 @@ find_package(nlohmann_json CONFIG REQUIRED)
 set(NPP_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/npp" CACHE PATH "Notepad++ plugin SDK headers")
 set(WEBVIEW2_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/webview2/include" CACHE PATH "Directory containing WebView2.h")
 
-foreach(h PluginInterface.h Notepad_plus_msgs.h Scintilla.h Sci_Position.h)
+foreach(h PluginInterface.h Notepad_plus_msgs.h Scintilla.h Sci_Position.h Docking.h)
   if(NOT EXISTS "${NPP_SDK_DIR}/${h}")
     message(FATAL_ERROR "Missing ${h}. Run .\\scripts\\setup.ps1 -DownloadSdk first.")
   endif()

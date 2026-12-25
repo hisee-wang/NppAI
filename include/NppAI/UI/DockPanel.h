@@ -1,18 +1,36 @@
 #pragma once
+
 #include "../Common.h"
-#include "../Plugin.h"
+
 class DockPanel {
 public:
-  static DockPanel& Instance();
-  bool Create(HWND npp);
-  void Show(bool visible = true);
-  HWND Handle() const { return hwnd_; }
-  void PostChunk(std::string text);
-  void PostDone(bool ok, std::string message);
+    static DockPanel& Instance();
+
+    // Create the child HWND and register it with Notepad++ Docking Manager.
+    bool Create(HWND npp);
+
+    // Show/hide must go through Notepad++ Docking Manager after registration.
+    void Show(bool visible = true);
+    void Shutdown();
+
+    HWND Handle() const { return hwnd_; }
+    bool IsRegistered() const { return registered_; }
+
+    void PostChunk(std::string text);
+    void PostDone(bool ok, std::string message);
+
 private:
-  HWND hwnd_ = nullptr;
-  HWND webviewHost_ = nullptr;
-  bool created_ = false;
-  static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
-  LRESULT HandleMessage(UINT, WPARAM, LPARAM);
+    DockPanel() = default;
+    DockPanel(const DockPanel&) = delete;
+    DockPanel& operator=(const DockPanel&) = delete;
+
+    HWND npp_ = nullptr;
+    HWND hwnd_ = nullptr;
+    bool created_ = false;
+    bool registered_ = false;
+    bool webInitialized_ = false;
+    bool webInitErrorShown_ = false;
+
+    static LRESULT CALLBACK WndProc(HWND, UINT, WPARAM, LPARAM);
+    LRESULT HandleMessage(UINT, WPARAM, LPARAM);
 };

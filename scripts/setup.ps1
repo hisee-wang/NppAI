@@ -35,6 +35,15 @@ foreach ($name in @("PluginInterface.h", "Notepad_plus_msgs.h")) {
   if (-not $file) { throw "Could not locate $name in the official plugin template." }
   Copy-Item $file.FullName (Join-Path $NppDir $name) -Force
 }
+
+# Docking.h is part of the official plugin template's DockingFeature.
+# Keep the upstream header intact: its structure layout must match Notepad++.
+$dockingHeader = Join-Path $templateSrc "DockingFeature\Docking.h"
+if (-not (Test-Path $dockingHeader)) {
+  throw "Could not locate DockingFeature\Docking.h in the official plugin template."
+}
+Copy-Item $dockingHeader (Join-Path $NppDir "Docking.h") -Force
+Write-Host "Copied official Docking.h"
 foreach ($name in @("Scintilla.h", "Sci_Position.h")) {
   $file = Get-ChildItem (Join-Path $nppSource "scintilla\include") -Filter $name -Recurse | Select-Object -First 1
   if (-not $file) { throw "Could not locate $name in the Notepad++ source tree." }
@@ -42,10 +51,34 @@ foreach ($name in @("Scintilla.h", "Sci_Position.h")) {
 }
 
 Write-Host "Downloading Microsoft.Web.WebView2 NuGet package..."
+
+Write-Host "Downloading Microsoft.Web.WebView2 NuGet package..."
+
 $nugetZip = Join-Path $temp "webview2.nupkg"
-Invoke-WebRequest -Uri "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2" -OutFile $nugetZip
+
+Invoke-WebRequest `
+    -Uri "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2" `
+    -OutFile $nugetZip
+
+if (!(Test-Path $nugetZip) -or (Get-Item $nugetZip).Length -eq 0) {
+    throw "WebView2 NuGet package download failed."
+}
+
+# NuGet .nupkg is a ZIP archive.
+# Windows PowerShell Expand-Archive requires .zip extension.
+$zipForExpand = Join-Path $temp "webview2.zip"
+
+Copy-Item $nugetZip $zipForExpand -Force
+
 $extract = Join-Path $temp "webview2"
-Expand-Archive -LiteralPath $nugetZip -DestinationPath $extract -Force
+
+Expand-Archive `
+    -LiteralPath $zipForExpand `
+    -DestinationPath $extract `
+    -Force
+
+Write-Host "WebView2 NuGet package extracted successfully."
+
 $include = Join-Path $extract "build\native\include"
 if (-not (Test-Path (Join-Path $include "WebView2.h"))) { throw "WebView2.h not found in the NuGet package." }
 New-Item -ItemType Directory -Force -Path (Join-Path $WebViewDir "include") | Out-Null

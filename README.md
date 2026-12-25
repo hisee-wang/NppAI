@@ -42,7 +42,7 @@ From Windows PowerShell, change to the NppAI project directory and run:
 
 The script retrieves:
 
-- `PluginInterface.h` and `Notepad_plus_msgs.h` from the official Notepad++ plugin template;
+- `PluginInterface.h`, `Notepad_plus_msgs.h`, and the official `DockingFeature/Docking.h` from the Notepad++ plugin template;
 - `Scintilla.h` and `Sci_Position.h` from the Notepad++ source tree;
 - `WebView2.h` and companion headers plus the x64 `WebView2Loader.dll` from the Microsoft.Web.WebView2 NuGet package.
 
@@ -97,10 +97,10 @@ Restart Notepad++. The plugin should appear under **Plugins > NppAI** if the cur
 
 This is a toolchain migration and engineering baseline, **not yet a feature-complete V1.0 release**. In particular:
 
-- The panel is currently a basic child window, not yet registered through Notepad++'s Docking Manager API. Docking integration remains a required next step.
+- The panel is registered with Notepad++'s Docking Manager using `NPPM_DMMREGASDCKDLG`, `NPPM_DMMSHOW`, and `NPPM_DMMHIDE`. The registration is performed after `NPPN_READY`; runtime behavior still needs verification on the target Notepad++ installation.
 - The file picker and model CRUD settings UI are not complete. Model configuration can currently be edited in `%APPDATA%\NppAI\models.json`.
 - `web/vendor/markdown-it.min.js` and `web/vendor/highlight.min.js` are placeholders/instructions, not bundled libraries yet. The UI falls back to escaped plain text until the libraries are supplied.
-- Cancellation, plugin unload/lifetime handling, and full WebView2 COM lifecycle still require runtime testing in Notepad++.
+- WebView2 COM cleanup is initiated on `NPPN_SHUTDOWN`; asynchronous callback lifetime, cancellation, and full WebView2 lifecycle still require runtime testing in Notepad++.
 - This environment cannot execute Windows GCC/MSYS2 or load a Windows plugin, so this source package has **not** been compiled or runtime-tested here. Do not assume a successful build until the local PowerShell build completes.
 
 The editor integration is read-only: no code replacement or file writes are performed by the AI feature.
