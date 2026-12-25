@@ -1,0 +1,114 @@
+name: NppAI Windows x64 Build
+
+on:
+  push:
+    branches:
+      - main
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build NppAI with MinGW-w64
+    runs-on: windows-latest
+    timeout-minutes: 40
+
+    steps:
+      # 1. 获取 GitHub 仓库源码
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      # 2. 安装 MinGW-w64 UCRT64
+      - name: Setup MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          path-type: inherit
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-curl
+            mingw-w64-ucrt-x86_64-nlohmann-json
+            mingw-w64-ucrt-x86_64-pkgconf
+
+      # 3. 检查编译环境
+      - name: Verify toolchain
+        shell: pwsh
+        run: |
+          $env:Path = "C:\msys64\ucrt64\bin;C:\msys64\usr\bin;$env:Path"
+
+          g++ --version
+          cmake --version
+          ninja --version
+
+      # 4. 下载 SDK 并编译
+      - name: Setup SDK and Build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          Start-Transcript -Path "$env:GITHUB_WORKSPACE\ci-build.log" -Force
+
+          try {
+              Write-Host "===== Download SDK ====="
+              & .\scripts\setup.ps1 -DownloadSdk
+
+              Write-Host "===== Build NppAI ====="
+              & .\scripts\build.ps1 `
+                  -Config Release `
+                  -MsysRoot "C:\msys64" `
+                  -Clean
+
+              Write-Host "===== Build completed ====="
+          }
+          finally {
+              Stop-Transcript
+          }
+
+      # 5. 制作插件安装包
+      - name: Package NppAI
+        if: success()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $stage = Join-Path $env:RUNNER_TEMP "NppAI-stage"
+          $package = Join-Path $env:RUNNER_TEMP "NppAI-package"
+
+          & .\scripts\deploy.ps1 `
+              -NotepadPlusPlusDir $stage `
+              -MsysRoot "C:\msys64"
+
+          $source = Join-Path $stage "plugins\NppAI"
+          $target = Join-Path $package "NppAI"
+
+          New-Item -ItemType Directory -Force -Path $target | Out-Null
+          Copy-Item "$source\*" $target -Recurse -Force
+
+          Compress-Archive `
+              -Path $target `
+              -DestinationPath "$env:GITHUB_WORKSPACE\NppAI-Windows-x64.zip" `
+              -Force
+
+      # 6. 保存编译产物和日志
+      - name: Upload build artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: NppAI-Windows-x64
+          path: |
+            NppAI-Windows-x64.zip
+            ci-build.log
+            build/bin/NppAI.dll
+            build/bin/WebView2Loader.dll
+          if-no-files-found: warn
+          retention-days: 14
