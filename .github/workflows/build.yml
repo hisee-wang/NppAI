@@ -27,6 +27,7 @@ jobs:
 
       # 2. 安装 MinGW-w64 UCRT64
       - name: Setup MSYS2
+        id: msys2
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -43,31 +44,57 @@ jobs:
       # 3. 检查编译环境
       - name: Verify toolchain
         shell: pwsh
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
         run: |
-          $env:Path = "C:\msys64\ucrt64\bin;C:\msys64\usr\bin;$env:Path"
-
-          g++ --version
-          cmake --version
-          ninja --version
+          Write-Host "MSYS2_ROOT = $env:MSYS2_ROOT"
+      
+          $gcc = Join-Path $env:MSYS2_ROOT "ucrt64\bin\g++.exe"
+          $cmake = Join-Path $env:MSYS2_ROOT "ucrt64\bin\cmake.exe"
+          $ninja = Join-Path $env:MSYS2_ROOT "ucrt64\bin\ninja.exe"
+      
+          if (!(Test-Path $gcc)) {
+              throw "GCC not found: $gcc"
+          }
+      
+          & $gcc --version
+          & $cmake --version
+          & $ninja --version
+      
+          Write-Host "Toolchain verification successful."
 
       # 4. 下载 SDK 并编译
       - name: Setup SDK and Build
         shell: pwsh
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
         run: |
           $ErrorActionPreference = "Stop"
-
+      
           Start-Transcript -Path "$env:GITHUB_WORKSPACE\ci-build.log" -Force
-
+      
           try {
+              Write-Host "===== MSYS2 ROOT ====="
+              Write-Host $env:MSYS2_ROOT
+      
               Write-Host "===== Download SDK ====="
               & .\scripts\setup.ps1 -DownloadSdk
-
+      
+              if ($LASTEXITCODE -ne 0) {
+                  throw "SDK setup failed."
+              }
+      
               Write-Host "===== Build NppAI ====="
+      
               & .\scripts\build.ps1 `
                   -Config Release `
-                  -MsysRoot "C:\msys64" `
+                  -MsysRoot $env:MSYS2_ROOT `
                   -Clean
-
+      
+              if ($LASTEXITCODE -ne 0) {
+                  throw "Build failed."
+              }
+      
               Write-Host "===== Build completed ====="
           }
           finally {
@@ -78,22 +105,28 @@ jobs:
       - name: Package NppAI
         if: success()
         shell: pwsh
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
         run: |
           $ErrorActionPreference = "Stop"
-
+      
           $stage = Join-Path $env:RUNNER_TEMP "NppAI-stage"
           $package = Join-Path $env:RUNNER_TEMP "NppAI-package"
-
+      
           & .\scripts\deploy.ps1 `
               -NotepadPlusPlusDir $stage `
-              -MsysRoot "C:\msys64"
-
+              -MsysRoot $env:MSYS2_ROOT
+      
+          if ($LASTEXITCODE -ne 0) {
+              throw "Deploy failed."
+          }
+      
           $source = Join-Path $stage "plugins\NppAI"
           $target = Join-Path $package "NppAI"
-
+      
           New-Item -ItemType Directory -Force -Path $target | Out-Null
           Copy-Item "$source\*" $target -Recurse -Force
-
+      
           Compress-Archive `
               -Path $target `
               -DestinationPath "$env:GITHUB_WORKSPACE\NppAI-Windows-x64.zip" `
