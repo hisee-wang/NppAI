@@ -1,0 +1,1 @@
+build/\n.vs/\n.vscode/\n*.user\n*.suo\nthird_party/npp/*\n!third_party/npp/README.txt\n
