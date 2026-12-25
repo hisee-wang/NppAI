@@ -10,6 +10,33 @@
 using CreateEnvironmentFn = HRESULT (STDAPICALLTYPE *)(PCWSTR, PCWSTR,
     ICoreWebView2EnvironmentOptions*, ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler*);
 
+// WebView2 COM Interface IDs
+// Explicit IID definitions for MinGW-w64 compatibility.
+
+static const IID IID_NppAI_EnvironmentCompletedHandler =
+{
+    0x4E8A3389,
+    0xC9D8,
+    0x4BD2,
+    { 0xB6, 0xB5, 0x12, 0x4F, 0xEE, 0x6C, 0xC1, 0x4D }
+};
+
+static const IID IID_NppAI_ControllerCompletedHandler =
+{
+    0x6C4819F3,
+    0xC9B7,
+    0x4260,
+    { 0x81, 0x27, 0xC9, 0xF5, 0xBD, 0xE7, 0xF6, 0x8C }
+};
+
+static const IID IID_NppAI_WebMessageReceivedHandler =
+{
+    0x57213F19,
+    0x00E6,
+    0x49FA,
+    { 0x8E, 0x07, 0x89, 0x8E, 0xA0, 0x1E, 0xCB, 0xD2 }
+};
+
 namespace {
 std::atomic_bool g_cancel{false};
 std::string narrow(const std::wstring& w) {
@@ -47,7 +74,8 @@ public:
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** object) override {
     if (!object) return E_POINTER;
     *object = nullptr;
-    if (IsEqualIID(iid, IID_IUnknown) || IsEqualIID(iid, __uuidof(ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler))) {
+    if (IsEqualIID(iid, IID_IUnknown) ||
+    IsEqualIID(iid, IID_NppAI_EnvironmentCompletedHandler)) {
       *object = static_cast<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler*>(this);
       AddRef(); return S_OK;
     }
@@ -65,7 +93,8 @@ public:
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** object) override {
     if (!object) return E_POINTER;
     *object = nullptr;
-    if (IsEqualIID(iid, IID_IUnknown) || IsEqualIID(iid, __uuidof(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler))) {
+    if (IsEqualIID(iid, IID_IUnknown) ||
+    IsEqualIID(iid, IID_NppAI_ControllerCompletedHandler)) {
       *object = static_cast<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler*>(this);
       AddRef(); return S_OK;
     }
@@ -83,19 +112,39 @@ public:
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** object) override {
     if (!object) return E_POINTER;
     *object = nullptr;
-    if (IsEqualIID(iid, IID_IUnknown) || IsEqualIID(iid, __uuidof(ICoreWebView2WebMessageReceivedEventHandler))) {
+    if (IsEqualIID(iid, IID_IUnknown) ||
+    IsEqualIID(iid, IID_NppAI_WebMessageReceivedHandler)) {
       *object = static_cast<ICoreWebView2WebMessageReceivedEventHandler*>(this);
       AddRef(); return S_OK;
     }
     return E_NOINTERFACE;
   }
-  HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) override {
-    LPWSTR value = nullptr;
-    if (args && SUCCEEDED(args->TryGetWebMessageAsString(&value)) && value) {
-      owner_->OnMessage(value);
-      CoTaskMemFree(value);
-    }
-    return S_OK;
+  HRESULT STDMETHODCALLTYPE Invoke(
+      ICoreWebView2*,
+      ICoreWebView2WebMessageReceivedEventArgs* args) override
+  {
+      if (!args)
+          return S_OK;
+  
+      LPWSTR value = nullptr;
+  
+      // 优先尝试读取普通字符串
+      HRESULT hr = args->TryGetWebMessageAsString(&value);
+  
+      // 如果不是字符串，则读取 JSON 对象
+      if (FAILED(hr))
+      {
+          value = nullptr;
+          hr = args->get_WebMessageAsJson(&value);
+      }
+  
+      if (SUCCEEDED(hr) && value)
+      {
+          owner_->OnMessage(value);
+          CoTaskMemFree(value);
+      }
+  
+      return S_OK;
   }
 private: WebViewHost* owner_;
 };
