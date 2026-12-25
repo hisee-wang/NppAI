@@ -275,12 +275,31 @@ LRESULT DockPanel::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         Shutdown();
         return 0;
 
+
     case WM_NCDESTROY:
-        SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0);
+    {
+        // 保存当前窗口句柄，避免清空成员变量后丢失
+        HWND window = hwnd_;
+
+        // 清除窗口关联的用户数据
+        if (window)
+            SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+
+        // 先完成 Windows 默认销毁处理
+        LRESULT result = DefWindowProcW(
+            window,
+            message,
+            wParam,
+            lParam
+        );
+
+        // 更新 DockPanel 状态
         hwnd_ = nullptr;
         created_ = false;
         registered_ = false;
-        return DefWindowProcW(hwnd, message, wParam, lParam);
+
+        return result;
+    }
 
     default:
         return DefWindowProcW(hwnd_, message, wParam, lParam);
