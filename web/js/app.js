@@ -115,15 +115,36 @@
     return html.join('');
   }
 
+
   function add(role, text) {
-    const box = document.createElement('div');
-    box.className = 'message';
-    box.innerHTML = '<div class="role">' + (role === 'user' ? '你' : 'NppAI') +
-      '</div><div class="bubble">' + (role === 'assistant' ? md(text) : '<p>' + esc(text).replace(/\n/g,'<br>') + '</p>') + '</div>';
-    $('messages').appendChild(box);
-    $('messages').scrollTop = $('messages').scrollHeight;
-    return box.querySelector('.bubble');
+      const box = document.createElement('div');
+      box.className = 'message';
+  
+      // 消息角色
+      const label = document.createElement('div');
+      label.className = 'role';
+      label.textContent = role === 'user' ? '你' : 'NppAI';
+  
+      // 消息正文容器
+      const bubble = document.createElement('div');
+      bubble.className = 'bubble';
+  
+      if (role === 'assistant') {
+          bubble.innerHTML = md(text);
+      } else {
+          bubble.textContent = text;
+          bubble.style.whiteSpace = 'pre-wrap';
+      }
+  
+      box.appendChild(label);
+      box.appendChild(bubble);
+  
+      $('messages').appendChild(box);
+      $('messages').scrollTop = $('messages').scrollHeight;
+  
+      return bubble;
   }
+
   function redrawAttachments() {
     $('attachments').innerHTML = attachments.map((a,i) =>
       '<span class="attachment">' + esc(a.label) + ' <a href="#" data-i="' + i + '">×</a></span>').join('');
