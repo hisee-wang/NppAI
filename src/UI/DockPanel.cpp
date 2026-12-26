@@ -13,7 +13,6 @@ constexpr wchar_t kWindowClassName[] = L"NppAI_DockingPanelWindow";
 constexpr wchar_t kPanelTitle[] = L"NppAI";
 constexpr wchar_t kPluginModuleName[] = L"NppAI.dll";
 constexpr int kShowCommandIndex = 0; // FuncItem[0] is "Show NppAI".
-constexpr UINT WM_NPPAI_WEB_MESSAGE = WM_APP + 0x3A2;
 
 // Keep the WebViewHost heap-owned so its COM teardown can be performed
 // explicitly on the Notepad++ UI thread during NPPN_SHUTDOWN/WM_DESTROY,
