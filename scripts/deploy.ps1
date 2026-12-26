@@ -233,16 +233,16 @@ while ($Queue.Count -gt 0) {
                 continue
             }
         
+
             # Third: unresolved dependency
-            throw @"
-        Missing dependency: $DllName
-        
-        Required by : $CurrentName
-        MSYS2 path  : $UcrtBin
-        Windows path: $WindowsSystemDll
-        
-        Deployment aborted.
-        "@
+            throw (
+                "Missing dependency: $DllName`n" +
+                "Required by : $CurrentName`n" +
+                "MSYS2 path  : $UcrtBin`n" +
+                "Windows path: $WindowsSystemDll`n" +
+                "Deployment aborted."
+            )
+
         }
 
 
