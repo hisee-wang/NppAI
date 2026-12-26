@@ -14,43 +14,22 @@
   - Automatic SSL CA certificate deployment.
 
 <img width="1920" height="1032" alt="image" src="https://github.com/user-attachments/assets/f8b7dbf1-eebc-4b7b-9f1c-31aaf47d159c" />
-<img width="355" height="942" alt="image" src="https://github.com/user-attachments/assets/22d0fa44-22ca-482b-b732-1408673efc66" />
-<img width="355" height="942" alt="image" src="https://github.com/user-attachments/assets/4e367241-659d-45d9-9158-0caa61ca835e" />
-<img width="435" height="942" alt="image" src="https://github.com/user-attachments/assets/928fda92-99f2-4ce1-be50-63f737defa17" />
+<img width="284" height="754" alt="image" src="https://github.com/user-attachments/assets/89ad9711-8307-4ca0-950a-00fa25f20f94" />
+<img width="348" height="754" alt="image" src="https://github.com/user-attachments/assets/366ad5df-4c77-41df-8c34-74494a7db50b" />
+<img width="284" height="754" alt="image" src="https://github.com/user-attachments/assets/6d396bc1-ec97-46b9-bf45-2611fabc92b3" />
 
-## Files to replace
 
-- `src/AI/AIClient.cpp`
-- `include/NppAI/AI/AIClient.h`
-- `scripts/deploy.ps1`
+## Requirements
+- Windows x64
+- Notepad++ 64-bit
+- Microsoft Edge WebView2 Runtime
 
-No changes are required in `WebViewHost.cpp` or `web/js/app.js` for this fix. The supplied versions were reviewed: the connection test already reports the callback result to the UI, and the host correctly invokes `AIClient::TestConnection`.
-
-## Behavior
-
-- `deploy.ps1` downloads `https://curl.se/ca/cacert.pem` into the staged plugin directory as `cacert.pem`.
-- The deployment script validates that the file exists, is larger than 100 KB, and contains PEM certificate data.
-- Both streaming chat and the connection test resolve `cacert.pem` relative to the loaded `NppAI.dll`, independent of the current working directory.
-- TLS peer verification and hostname verification remain enabled. No insecure SSL bypass is introduced.
-
-## Apply
-
-Copy the three files into the corresponding paths in your repository, then run:
-
-```powershell
-git diff --check
-git status
-```
-
-Commit and push:
-
-```powershell
-git add src/AI/AIClient.cpp include/NppAI/AI/AIClient.h scripts/deploy.ps1
-git commit -m "Bundle CA certificates for libcurl TLS"
-git push
-```
-
-GitHub Actions deployment should then include `cacert.pem` in the NppAI plugin folder and ZIP artifact.
+## Installation
+1. Download `NppAI-Windows-x64.zip`.
+2. Extract the `NppAI` folder.
+3. Copy it into the Notepad++ `plugins` directory.
+4. Restart Notepad++.
+5. Configure your AI model under Plugins → NppAI → Model settings.
 
 ## Important
 
