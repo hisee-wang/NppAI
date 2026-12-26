@@ -13,10 +13,11 @@
   - WebView2-based chat interface.
   - Automatic SSL CA certificate deployment.
 
-<img width="1920" height="1032" alt="image" src="https://github.com/user-attachments/assets/f8b7dbf1-eebc-4b7b-9f1c-31aaf47d159c" />
-<img width="284" height="754" alt="image" src="https://github.com/user-attachments/assets/89ad9711-8307-4ca0-950a-00fa25f20f94" />
-<img width="348" height="754" alt="image" src="https://github.com/user-attachments/assets/366ad5df-4c77-41df-8c34-74494a7db50b" />
-<img width="284" height="754" alt="image" src="https://github.com/user-attachments/assets/6d396bc1-ec97-46b9-bf45-2611fabc92b3" />
+<img width="1200" height="auto" alt="image" src="https://github.com/user-attachments/assets/a105b0e4-91f3-443b-b1b7-252d377f6d2a" />
+
+<img width="1200" height="auto" alt="image" src="https://github.com/user-attachments/assets/867f59d0-0fe8-49c8-afe2-f96e79e3e8be" />
+
+
 
 
 ## Requirements
