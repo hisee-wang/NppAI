@@ -30,7 +30,7 @@
     return out.replace(/\u0000(\d+)\u0000/g, (_, i) => code[Number(i)]);
   }
 
-  function md(value) {
+  function mdFallback(value) {
     const lines = String(value ?? '').replace(/\r\n?/g, '\n').split('\n');
     const html = [];
     let paragraph = [], listType = '', listItems = [], quote = [], codeLines = null;
@@ -49,7 +49,7 @@
     };
     const flushQuote = () => {
       if (quote.length) {
-        html.push('<blockquote>' + md(quote.join('\n')) + '</blockquote>');
+		html.push('<blockquote>' + mdFallback(quote.join('\n')) + '</blockquote>');
         quote = [];
       }
     };
@@ -113,6 +113,51 @@
     if (codeLines !== null) html.push(codeBlock(codeLines.join('\n')));
     flushParagraph(); flushList(); flushQuote();
     return html.join('');
+  }
+
+  // --------------------------------------------------
+  // Markdown 渲染器：优先使用 markdown-it
+  // --------------------------------------------------
+  let markdownParser = null;
+  
+  if (typeof window.markdownit === 'function') {
+      markdownParser = window.markdownit({
+          html: false,
+          linkify: true,
+          breaks: true,
+          typographer: false
+      });
+  
+      // 自定义代码块：保留原来的复制按钮和样式
+      markdownParser.renderer.rules.fence = function(tokens, idx) {
+          const token = tokens[idx];
+          const source = token.content;
+          const lang = (token.info || '').trim().split(/\s+/)[0] || '代码';
+  
+          const encoded = btoa(unescape(encodeURIComponent(source)));
+  
+          return '<div class="code-block">' +
+              '<div class="code-toolbar">' +
+              '<span>' + esc(lang) + '</span>' +
+              '<button class="copy-code" type="button" data-code="' +
+              encoded + '">复制</button>' +
+              '</div>' +
+              '<pre><code>' + markdownParser.utils.escapeHtml(source) +
+              '</code></pre></div>';
+      };
+  
+      console.log('[NppAI] markdown-it initialized');
+  } else {
+      console.error('[NppAI] markdown-it not loaded, using fallback');
+  }
+  
+  // 统一 Markdown 入口
+  function md(value) {
+      const source = String(value ?? '');
+  
+      return markdownParser
+          ? markdownParser.render(source)
+          : mdFallback(source);
   }
 
 

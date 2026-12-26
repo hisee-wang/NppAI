@@ -8,6 +8,33 @@ select,button,textarea,input{font:inherit}
 select{max-width:48%;min-width:0;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
 button{border:1px solid var(--line);background:var(--panel);color:var(--fg);padding:6px 10px;border-radius:6px;cursor:pointer;transition:border-color .15s,background .15s}
 button:hover{border-color:var(--accent)}
+.bubble table {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    border-collapse: collapse;
+    margin: 12px 0;
+    font-size: 13px;
+}
+
+.bubble th,
+.bubble td {
+    border: 1px solid var(--line);
+    padding: 7px 10px;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.bubble th {
+    background: var(--panel);
+    font-weight: 600;
+}
+
+.bubble tr:nth-child(even) {
+    background: var(--panel);
+}
 button:disabled{opacity:.45;cursor:not-allowed}
 main{flex:1 1 auto;min-height:0;min-width:0;width:100%;overflow-y:auto;overflow-x:hidden;padding:14px 12px;scroll-behavior:smooth}
 .welcome{text-align:center;color:var(--muted);margin:18vh auto 0;max-width:420px}
