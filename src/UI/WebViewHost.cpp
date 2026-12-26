@@ -4,6 +4,10 @@
 #include "NppAI/Config/ConfigManager.h"
 #include "NppAI/Editor/EditorContext.h"
 #include "NppAI/Plugin.h"
+#include <shlwapi.h>
+#include <filesystem>
+#include <system_error>
+#include <cstdio>
 #include <algorithm>
 #include <atomic>
 
@@ -169,10 +173,51 @@ bool WebViewHost::Initialize(HWND parent) {
   auto createEnvironment = reinterpret_cast<CreateEnvironmentFn>(GetProcAddress(loader_, "CreateCoreWebView2EnvironmentWithOptions"));
   if (!createEnvironment) return false;
 
+  // WebView2 user data directory
+  wchar_t localAppData[MAX_PATH]{};
+  
+  DWORD len = ExpandEnvironmentStringsW(
+      L"%LOCALAPPDATA%\\NppAI\\WebView2",
+      localAppData,
+      MAX_PATH
+  );
+  
+  if (len == 0 || len > MAX_PATH) {
+      OutputDebugStringW(L"[NppAI] Cannot resolve WebView2 user data directory.\r\n");
+      return false;
+  }
+  
+  std::error_code ec;
+  std::filesystem::create_directories(localAppData, ec);
+  
+  if (ec) {
+      OutputDebugStringW(L"[NppAI] Cannot create WebView2 user data directory.\r\n");
+      return false;
+  }
+  
   auto* handler = new EnvironmentHandler(this);
-  HRESULT hr = createEnvironment(nullptr, nullptr, nullptr, handler);
+  
+  HRESULT hr = createEnvironment(
+      nullptr,
+      localAppData,
+      nullptr,
+      handler
+  );
+  
   handler->Release();
-  return SUCCEEDED(hr);
+  
+  if (FAILED(hr)) {
+      wchar_t msg[256]{};
+      swprintf_s(
+          msg,
+          L"[NppAI] CreateEnvironment failed: HRESULT=0x%08X\r\n",
+          static_cast<unsigned int>(hr)
+      );
+      OutputDebugStringW(msg);
+      return false;
+  }
+  
+  return true;
 }
 
 void WebViewHost::OnEnvironment(HRESULT error, ICoreWebView2Environment* environment) {
@@ -227,9 +272,45 @@ void WebViewHost::OnController(HRESULT error, ICoreWebView2Controller* controlle
 }
 
 void WebViewHost::Resize(const RECT& rc) { if (controller_) controller_->put_Bounds(rc); }
-void WebViewHost::Navigate(const std::wstring& path) {
-  pendingPath_ = path;
-  if (webview_) webview_->Navigate(path.c_str());
+void WebViewHost::Navigate(const std::wstring& path)
+{
+    pendingPath_ = path;
+
+    if (!webview_)
+        return;
+
+    wchar_t url[32768]{};
+    DWORD length = static_cast<DWORD>(_countof(url));
+
+    HRESULT hr = UrlCreateFromPathW(
+        path.c_str(),
+        url,
+        &length,
+        0
+    );
+
+    if (FAILED(hr)) {
+        wchar_t msg[256]{};
+        swprintf_s(
+            msg,
+            L"[NppAI] URL conversion failed: HRESULT=0x%08X\r\n",
+            static_cast<unsigned int>(hr)
+        );
+        OutputDebugStringW(msg);
+        return;
+    }
+
+    hr = webview_->Navigate(url);
+
+    if (FAILED(hr)) {
+        wchar_t msg[256]{};
+        swprintf_s(
+            msg,
+            L"[NppAI] Navigate failed: HRESULT=0x%08X\r\n",
+            static_cast<unsigned int>(hr)
+        );
+        OutputDebugStringW(msg);
+    }
 }
 void WebViewHost::PostJson(const nlohmann::json& value) {
   if (!webview_) return;
