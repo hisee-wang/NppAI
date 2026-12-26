@@ -18,6 +18,7 @@ public:
 
     void PostChunk(std::string text);
     void PostDone(bool ok, std::string message);
+    void SetWebViewState(bool ready, const std::wstring& error = L"");
 
 private:
     DockPanel() = default;

@@ -136,39 +136,59 @@ bool DockPanel::Create(HWND npp) {
     // Initialize WebView2 after the host HWND has been registered.
     // A WebView2 failure must not undo successful Docking Manager registration.
     const std::wstring pagePath = getWebPagePath();
-    webInitialized_ = webHost()->Initialize(hwnd_);
-    if (webInitialized_) {
+    webInitialized_ = false; // Ready is set only by the asynchronous Controller callback.
+    webInitErrorShown_ = false;
+    const bool requestAccepted = webHost()->Initialize(hwnd_);
+    if (requestAccepted) {
         std::error_code pathError;
         if (!pagePath.empty() && std::filesystem::exists(pagePath, pathError)) {
-            webHost()->Navigate(pagePath);
+            webHost()->Navigate(pagePath); // Deferred until CoreWebView2 is ready.
         } else {
             webHost()->Close();
-            webInitialized_ = false;
-            debugMessage(L"web\\index.html was not found beside NppAI.dll.");
+            SetWebViewState(false, L"web\\index.html was not found beside NppAI.dll.");
         }
     } else {
-        // Initialize() may have initialized COM or loaded the loader before
-        // encountering an error. Close() safely releases any partial state.
+        const std::wstring error = webHost()->LastError();
         webHost()->Close();
-        debugMessage(L"WebView2 initialization failed. Check Runtime, loader DLL and COM apartment.");
+        SetWebViewState(false, error.empty() ? L"WebView2 initialization request failed; see webview.log." : error);
     }
-
-    // WM_SIZE may have been delivered before WebView2 finished initializing.
-    RECT clientRect{};
-    GetClientRect(hwnd_, &clientRect);
-    if (webInitialized_)
-        webHost()->Resize(clientRect);
 
     return true;
 }
 
-void DockPanel::Shutdown() {
-    WebViewHost*& instance = webHostSlot();
-    if (instance) {
-        instance->Close();
-        delete instance;
-        instance = nullptr;
+void DockPanel::SetWebViewState(bool ready, const std::wstring& error) {
+    webInitialized_ = ready;
+    if (ready) {
+        webInitErrorShown_ = false;
+        debugMessage(L"WebView2 is ready; waiting for HTML navigation completion.");
+        RECT rc{};
+        if (hwnd_ && IsWindow(hwnd_)) {
+            GetClientRect(hwnd_, &rc);
+            webHost()->Resize(rc);
+        }
+        return;
     }
+    if (!error.empty()) {
+        OutputDebugStringW(L"[NppAI] WebView2 error: ");
+        OutputDebugStringW(error.c_str());
+        OutputDebugStringW(L"\r\n");
+    }
+    if (!webInitErrorShown_ && npp_ && IsWindow(npp_)) {
+        webInitErrorShown_ = true;
+        const std::wstring message = (error.empty() ? L"WebView2 initialization failed." : error) +
+            L"\n\nDetailed log: %LOCALAPPDATA%\\NppAI\\logs\\webview.log";
+        MessageBoxW(npp_, message.c_str(), L"NppAI - WebView2", MB_OK | MB_ICONWARNING);
+    }
+}
+
+void DockPanel::Shutdown() {
+    // Keep the host object alive until the plugin is unloaded. WebView2 may
+    // still deliver an already-queued asynchronous completion callback; the
+    // closing_ flag makes those callbacks harmless without leaving a dangling
+    // raw owner pointer in a COM event handler.
+    WebViewHost* instance = webHostSlot();
+    if (instance)
+        instance->Close();
     webInitialized_ = false;
 }
 
@@ -211,15 +231,6 @@ void DockPanel::Show(bool visible) {
 
     SetFocus(hwnd_);
 
-    if (!webInitialized_ && !webInitErrorShown_) {
-        webInitErrorShown_ = true;
-        MessageBoxW(
-            npp_,
-            L"The NppAI docking panel is registered, but its web UI could not be initialized.\n\nCheck Microsoft Edge WebView2 Runtime, WebView2Loader.dll, and web\\index.html beside NppAI.dll.",
-            L"NppAI - WebView2 initialization",
-            MB_OK | MB_ICONWARNING
-        );
-    }
 }
 
 LRESULT CALLBACK DockPanel::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {

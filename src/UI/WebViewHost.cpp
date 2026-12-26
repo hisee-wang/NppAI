@@ -10,6 +10,11 @@
 #include <cstdio>
 #include <algorithm>
 #include <atomic>
+#include <new>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
+#include <ctime>
 
 using CreateEnvironmentFn = HRESULT (STDAPICALLTYPE *)(PCWSTR, PCWSTR,
     ICoreWebView2EnvironmentOptions*, ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler*);
@@ -35,14 +40,59 @@ static const IID IID_NppAI_ControllerCompletedHandler =
 
 static const IID IID_NppAI_WebMessageReceivedHandler =
 {
-    0x57213F19,
-    0x00E6,
-    0x49FA,
+    0x57213F19, 0x00E6, 0x49FA,
     { 0x8E, 0x07, 0x89, 0x8E, 0xA0, 0x1E, 0xCB, 0xD2 }
+};
+
+static const IID IID_NppAI_NavigationCompletedHandler =
+{
+    0x9F760F8A, 0xFB79, 0x42BE,
+    { 0x99, 0x90, 0x7B, 0x56, 0x90, 0x0F, 0xA9, 0xC7 }
 };
 
 namespace {
 std::atomic_bool g_cancel{false};
+
+std::wstring logFilePath() {
+    wchar_t root[MAX_PATH]{};
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", root, MAX_PATH);
+    if (!n || n >= MAX_PATH) return L"";
+    std::filesystem::path dir = std::filesystem::path(root) / L"NppAI" / L"logs";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    if (ec) return L"";
+    return (dir / L"webview.log").wstring();
+}
+
+void logLine(const std::wstring& message) {
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    wchar_t prefix[96]{};
+    swprintf(prefix, 96, L"[%04u-%02u-%02u %02u:%02u:%02u.%03u] ",
+        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
+    std::wstring line = prefix + message + L"\r\n";
+    OutputDebugStringW((L"[NppAI] " + line).c_str());
+    const std::wstring path = logFilePath();
+    if (path.empty()) return;
+    HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+    int bytes = WideCharToMultiByte(CP_UTF8, 0, line.data(), (int)line.size(), nullptr, 0, nullptr, nullptr);
+    if (bytes > 0) {
+        std::string utf8((size_t)bytes, '\0');
+        WideCharToMultiByte(CP_UTF8, 0, line.data(), (int)line.size(), utf8.data(), bytes, nullptr, nullptr);
+        DWORD written = 0;
+        WriteFile(file, utf8.data(), (DWORD)utf8.size(), &written, nullptr);
+    }
+    CloseHandle(file);
+}
+
+std::wstring hrText(const wchar_t* operation, HRESULT hr) {
+    wchar_t b[256]{};
+    swprintf(b, 256, L"%ls HRESULT=0x%08X", operation, (unsigned int)hr);
+    return b;
+}
+
 std::string narrow(const std::wstring& w) {
   if (w.empty()) return {};
   int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
@@ -152,177 +202,251 @@ public:
   }
 private: WebViewHost* owner_;
 };
+
+class NavigationCompletedHandler final : public RefCountedHandlerBase<ICoreWebView2NavigationCompletedEventHandler> {
+public:
+    explicit NavigationCompletedHandler(WebViewHost* owner) : owner_(owner) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** object) override {
+        if (!object) return E_POINTER;
+        *object = nullptr;
+        if (IsEqualIID(iid, IID_IUnknown) || IsEqualIID(iid, IID_NppAI_NavigationCompletedHandler)) {
+            *object = static_cast<ICoreWebView2NavigationCompletedEventHandler*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+    HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2*,
+        ICoreWebView2NavigationCompletedEventArgs* args) override {
+        owner_->OnNavigationCompleted(S_OK, args);
+        return S_OK;
+    }
+private:
+    WebViewHost* owner_;
+};
 }
 
 bool WebViewHost::Initialize(HWND parent) {
-  parent_ = parent;
-  HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-  if (SUCCEEDED(comHr)) comInitialized_ = true;
-  else return false; // WebView2 requires an STA UI thread; do not continue on RPC_E_CHANGED_MODE.
+    if (parent_ && parent_ != parent) Close();
+    parent_ = parent;
+    closing_ = false;
+    ready_ = false;
+    lastError_.clear();
+    logLine(L"Initialize: begin");
 
-  HMODULE self = GetModuleHandleW(L"NppAI.dll");
-  wchar_t modulePath[MAX_PATH]{};
-  std::wstring loaderPath = L"WebView2Loader.dll";
-  if (self && GetModuleFileNameW(self, modulePath, MAX_PATH)) {
-    std::wstring full(modulePath);
-    auto slash = full.find_last_of(L"\\/");
-    if (slash != std::wstring::npos) loaderPath = full.substr(0, slash + 1) + L"WebView2Loader.dll";
-  }
-  loader_ = LoadLibraryW(loaderPath.c_str());
-  if (!loader_) return false;
-  auto createEnvironment = reinterpret_cast<CreateEnvironmentFn>(GetProcAddress(loader_, "CreateCoreWebView2EnvironmentWithOptions"));
-  if (!createEnvironment) return false;
+    HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (SUCCEEDED(comHr)) {
+        comInitialized_ = true; // S_FALSE also requires CoUninitialize.
+        logLine(hrText(L"CoInitializeEx", comHr));
+    } else {
+        lastError_ = hrText(L"CoInitializeEx failed", comHr);
+        logLine(lastError_);
+        return false;
+    }
 
-  // WebView2 user data directory
-  wchar_t localAppData[MAX_PATH]{};
-  
-  DWORD len = ExpandEnvironmentStringsW(
-      L"%LOCALAPPDATA%\\NppAI\\WebView2",
-      localAppData,
-      MAX_PATH
-  );
-  
-  if (len == 0 || len > MAX_PATH) {
-      OutputDebugStringW(L"[NppAI] Cannot resolve WebView2 user data directory.\r\n");
-      return false;
-  }
-  
-  std::error_code ec;
-  std::filesystem::create_directories(localAppData, ec);
-  
-  if (ec) {
-      OutputDebugStringW(L"[NppAI] Cannot create WebView2 user data directory.\r\n");
-      return false;
-  }
-  
-  auto* handler = new EnvironmentHandler(this);
-  
-  HRESULT hr = createEnvironment(
-      nullptr,
-      localAppData,
-      nullptr,
-      handler
-  );
-  
-  handler->Release();
-  
-  if (FAILED(hr)) {
-      wchar_t msg[256]{};
-      swprintf_s(
-          msg,
-          L"[NppAI] CreateEnvironment failed: HRESULT=0x%08X\r\n",
-          static_cast<unsigned int>(hr)
-      );
-      OutputDebugStringW(msg);
-      return false;
-  }
-  
-  return true;
+    HMODULE self = GetModuleHandleW(L"NppAI.dll");
+    wchar_t modulePath[MAX_PATH]{};
+    std::wstring loaderPath = L"WebView2Loader.dll";
+    if (self && GetModuleFileNameW(self, modulePath, MAX_PATH)) {
+        std::wstring full(modulePath);
+        auto slash = full.find_last_of(L"\\/");
+        if (slash != std::wstring::npos) loaderPath = full.substr(0, slash + 1) + L"WebView2Loader.dll";
+    }
+    logLine(L"Loader path: " + loaderPath);
+    loader_ = LoadLibraryW(loaderPath.c_str());
+    if (!loader_) {
+        DWORD e = GetLastError();
+        wchar_t b[128]{}; swprintf(b, 128, L"LoadLibraryW failed, GetLastError=%lu", e);
+        lastError_ = b; logLine(lastError_); return false;
+    }
+    logLine(L"WebView2Loader loaded successfully");
+
+    auto proc = GetProcAddress(loader_, "CreateCoreWebView2EnvironmentWithOptions");
+    if (!proc) {
+        DWORD e = GetLastError();
+        wchar_t b[128]{}; swprintf(b, 128, L"GetProcAddress failed, GetLastError=%lu", e);
+        lastError_ = b; logLine(lastError_); return false;
+    }
+    auto createEnvironment = reinterpret_cast<CreateEnvironmentFn>(proc);
+    logLine(L"CreateCoreWebView2EnvironmentWithOptions resolved");
+
+    wchar_t userData[MAX_PATH]{};
+    DWORD len = ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\NppAI\\WebView2", userData, MAX_PATH);
+    if (!len || len > MAX_PATH) {
+        lastError_ = L"Cannot resolve LOCALAPPDATA WebView2 user data directory";
+        logLine(lastError_); return false;
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(userData, ec);
+    if (ec) {
+        lastError_ = L"Cannot create WebView2 user data directory: " + widen(ec.message());
+        logLine(lastError_); return false;
+    }
+    logLine(L"User data directory: " + std::wstring(userData));
+
+    auto* handler = new (std::nothrow) EnvironmentHandler(this);
+    if (!handler) { lastError_ = L"Cannot allocate EnvironmentHandler"; logLine(lastError_); return false; }
+    HRESULT hr = createEnvironment(nullptr, userData, nullptr, handler);
+    handler->Release();
+    logLine(hrText(L"CreateEnvironment request", hr));
+    if (FAILED(hr)) { lastError_ = hrText(L"CreateEnvironment request failed", hr); return false; }
+
+    logLine(L"Environment creation request submitted; waiting for async callback");
+    return true; // Request accepted; Ready is set only after Controller succeeds.
 }
 
 void WebViewHost::OnEnvironment(HRESULT error, ICoreWebView2Environment* environment) {
-  if (FAILED(error) || !environment) {
-    OutputDebugStringW(L"[NppAI] WebView2 environment creation failed.\r\n");
-    MessageBoxW(parent_, L"WebView2 could not create its browser environment. Verify the Evergreen Runtime installation.", L"NppAI - WebView2", MB_OK | MB_ICONERROR);
-    return;
-  }
+    if (closing_) return;
+    logLine(hrText(L"Environment callback", error));
+    if (FAILED(error) || !environment) {
+        lastError_ = hrText(L"WebView2 environment creation failed", error);
+        logLine(lastError_);
+        DockPanel::Instance().SetWebViewState(false, lastError_);
+        return;
+    }
+    env_ = environment;
+    env_->AddRef();
+    logLine(L"Environment callback succeeded");
 
-  env_ = environment;
-  env_->AddRef();
-
-  auto* handler = new ControllerHandler(this);
-  HRESULT hr = env_->CreateCoreWebView2Controller(parent_, handler);
-  handler->Release();
-
-  if (FAILED(hr)) {
-    OutputDebugStringW(L"[NppAI] WebView2 controller creation request failed.\r\n");
-    MessageBoxW(parent_, L"WebView2 could not create its controller window.", L"NppAI - WebView2", MB_OK | MB_ICONERROR);
-  }
+    auto* handler = new (std::nothrow) ControllerHandler(this);
+    if (!handler) {
+        lastError_ = L"Cannot allocate ControllerHandler";
+        logLine(lastError_); DockPanel::Instance().SetWebViewState(false, lastError_); return;
+    }
+    HRESULT hr = env_->CreateCoreWebView2Controller(parent_, handler);
+    handler->Release();
+    logLine(hrText(L"CreateCoreWebView2Controller request", hr));
+    if (FAILED(hr)) {
+        lastError_ = hrText(L"Controller creation request failed", hr);
+        DockPanel::Instance().SetWebViewState(false, lastError_);
+    }
 }
 
 void WebViewHost::OnController(HRESULT error, ICoreWebView2Controller* controller) {
-  if (FAILED(error) || !controller) {
-    DockPanel::Instance().PostDone(false, "WebView2 controller initialization failed");
-    return;
-  }
-  controller_ = controller;
-  controller_->AddRef();
+    if (closing_) return;
+    logLine(hrText(L"Controller callback", error));
+    if (FAILED(error) || !controller) {
+        lastError_ = hrText(L"WebView2 controller initialization failed", error);
+        DockPanel::Instance().SetWebViewState(false, lastError_); return;
+    }
+    controller_ = controller;
+    controller_->AddRef();
 
-  HRESULT hr = controller_->get_CoreWebView2(&webview_);
-  if (FAILED(hr) || !webview_) {
-    OutputDebugStringW(L"[NppAI] WebView2 get_CoreWebView2 failed.\r\n");
-    MessageBoxW(parent_, L"WebView2 controller was created, but its CoreWebView2 interface is unavailable.", L"NppAI - WebView2", MB_OK | MB_ICONERROR);
-    return;
-  }
+    HRESULT hr = controller_->get_CoreWebView2(&webview_);
+    logLine(hrText(L"get_CoreWebView2", hr));
+    if (FAILED(hr) || !webview_) {
+        lastError_ = hrText(L"get_CoreWebView2 failed", hr);
+        DockPanel::Instance().SetWebViewState(false, lastError_); return;
+    }
 
-  auto* messageHandler = new MessageHandler(this);
-  hr = webview_->add_WebMessageReceived(messageHandler, &messageToken_);
-  messageHandler->Release();
-  if (FAILED(hr)) {
-    OutputDebugStringW(L"[NppAI] Registering WebView2 message handler failed.\r\n");
-    MessageBoxW(parent_, L"NppAI could not register the WebView2 message handler.", L"NppAI - WebView2", MB_OK | MB_ICONERROR);
-  }
+    auto* messageHandler = new (std::nothrow) MessageHandler(this);
+    if (!messageHandler) {
+        lastError_ = L"Cannot allocate MessageHandler";
+        DockPanel::Instance().SetWebViewState(false, lastError_); return;
+    }
+    hr = webview_->add_WebMessageReceived(messageHandler, &messageToken_);
+    messageHandler->Release();
+    logLine(hrText(L"add_WebMessageReceived", hr));
+    if (FAILED(hr)) {
+        lastError_ = hrText(L"Register WebMessageReceived failed", hr);
+        DockPanel::Instance().SetWebViewState(false, lastError_); return;
+    }
 
-  RECT rc{};
-  GetClientRect(parent_, &rc);
-  controller_->put_Bounds(rc);
+    auto* navigationHandler = new (std::nothrow) NavigationCompletedHandler(this);
+    if (!navigationHandler) {
+        lastError_ = L"Cannot allocate NavigationCompletedHandler";
+        DockPanel::Instance().SetWebViewState(false, lastError_); return;
+    }
+    hr = webview_->add_NavigationCompleted(navigationHandler, &navigationToken_);
+    navigationHandler->Release();
+    logLine(hrText(L"add_NavigationCompleted", hr));
+    if (FAILED(hr)) {
+        lastError_ = hrText(L"Register NavigationCompleted failed", hr);
+        DockPanel::Instance().SetWebViewState(false, lastError_); return;
+    }
 
-  if (!pendingPath_.empty())
-    Navigate(pendingPath_);
+    RECT rc{};
+    GetClientRect(parent_, &rc);
+    hr = controller_->put_Bounds(rc);
+    logLine(hrText(L"Controller put_Bounds", hr));
+    controller_->put_IsVisible(TRUE);
+
+    ready_ = true;
+    logLine(L"WebView2 controller ready");
+    DockPanel::Instance().SetWebViewState(true);
+    if (!pendingPath_.empty()) Navigate(pendingPath_);
 }
 
-void WebViewHost::Resize(const RECT& rc) { if (controller_) controller_->put_Bounds(rc); }
-void WebViewHost::Navigate(const std::wstring& path)
-{
-    pendingPath_ = path;
-
-    if (!webview_)
+void WebViewHost::OnNavigationCompleted(HRESULT error, ICoreWebView2NavigationCompletedEventArgs* args) {
+    if (closing_) return;
+    logLine(hrText(L"NavigationCompleted callback", error));
+    if (FAILED(error) || !args) {
+        lastError_ = hrText(L"NavigationCompleted event failed", error);
+        logLine(lastError_); return;
+    }
+    BOOL success = FALSE;
+    HRESULT hr = args->get_IsSuccess(&success);
+    logLine(hrText(L"NavigationCompleted get_IsSuccess", hr));
+    if (SUCCEEDED(hr) && success) {
+        logLine(L"HTML navigation completed successfully");
         return;
+    }
+    COREWEBVIEW2_WEB_ERROR_STATUS status = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
+    args->get_WebErrorStatus(&status);
+    wchar_t b[160]{};
+    swprintf(b, 160, L"HTML navigation failed; WebErrorStatus=%d", (int)status);
+    lastError_ = b;
+    logLine(lastError_);
+    DockPanel::Instance().SetWebViewState(false, lastError_);
+}
+
+void WebViewHost::Resize(const RECT& rc) {
+    if (controller_) {
+        HRESULT hr = controller_->put_Bounds(rc);
+        if (FAILED(hr)) logLine(hrText(L"Resize put_Bounds failed", hr));
+    }
+}
+void WebViewHost::Navigate(const std::wstring& path) {
+    pendingPath_ = path;
+    logLine(L"Navigate requested: " + path);
+    if (!webview_) { logLine(L"Navigate deferred: CoreWebView2 is not ready yet"); return; }
 
     wchar_t url[32768]{};
     DWORD length = static_cast<DWORD>(_countof(url));
+    HRESULT hr = UrlCreateFromPathW(path.c_str(), url, &length, 0);
+    logLine(hrText(L"UrlCreateFromPath", hr));
+    if (FAILED(hr)) { lastError_ = hrText(L"URL conversion failed", hr); logLine(lastError_); DockPanel::Instance().SetWebViewState(false, lastError_); return; }
 
-    HRESULT hr = UrlCreateFromPathW(
-        path.c_str(),
-        url,
-        &length,
-        0
-    );
-
-    if (FAILED(hr)) {
-        wchar_t msg[256]{};
-        swprintf_s(
-            msg,
-            L"[NppAI] URL conversion failed: HRESULT=0x%08X\r\n",
-            static_cast<unsigned int>(hr)
-        );
-        OutputDebugStringW(msg);
-        return;
-    }
-
+    logLine(L"Navigate URL: " + std::wstring(url));
     hr = webview_->Navigate(url);
-
+    logLine(hrText(L"ICoreWebView2::Navigate", hr));
     if (FAILED(hr)) {
-        wchar_t msg[256]{};
-        swprintf_s(
-            msg,
-            L"[NppAI] Navigate failed: HRESULT=0x%08X\r\n",
-            static_cast<unsigned int>(hr)
-        );
-        OutputDebugStringW(msg);
+        lastError_ = hrText(L"Navigate failed", hr);
+        DockPanel::Instance().SetWebViewState(false, lastError_);
     }
 }
+
 void WebViewHost::PostJson(const nlohmann::json& value) {
   if (!webview_) return;
   std::wstring text = widen(value.dump());
   webview_->PostWebMessageAsJson(text.c_str());
 }
 void WebViewHost::Close() {
-  if (webview_) { if (messageToken_.value) webview_->remove_WebMessageReceived(messageToken_); webview_->Release(); webview_ = nullptr; }
-  if (controller_) { controller_->Close(); controller_->Release(); controller_ = nullptr; }
-  if (env_) { env_->Release(); env_ = nullptr; }
-  if (loader_) { FreeLibrary(loader_); loader_ = nullptr; }
-  if (comInitialized_) { CoUninitialize(); comInitialized_ = false; }
+    closing_ = true;
+    ready_ = false;
+    if (webview_) {
+        if (navigationToken_.value) webview_->remove_NavigationCompleted(navigationToken_);
+        if (messageToken_.value) webview_->remove_WebMessageReceived(messageToken_);
+        webview_->Release(); webview_ = nullptr;
+    }
+    navigationToken_.value = 0;
+    messageToken_.value = 0;
+    if (controller_) { controller_->Close(); controller_->Release(); controller_ = nullptr; }
+    if (env_) { env_->Release(); env_ = nullptr; }
+    if (loader_) { FreeLibrary(loader_); loader_ = nullptr; }
+    if (comInitialized_) { CoUninitialize(); comInitialized_ = false; }
+    parent_ = nullptr;
+    logLine(L"WebViewHost closed");
 }
 
 void WebViewHost::OnMessage(const std::wstring& text) {
