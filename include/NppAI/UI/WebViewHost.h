@@ -28,6 +28,7 @@ private:
   std::wstring pendingPath_;
   bool comInitialized_ = false;
   bool ready_ = false;
+  bool pageLoaded_ = false;
   bool closing_ = false;
   std::wstring lastError_;
 };

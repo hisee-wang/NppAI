@@ -13,4 +13,12 @@ std::vector<ModelConfig> ConfigManager::Models() const { std::lock_guard<std::mu
 int ConfigManager::ActiveModel() const { std::lock_guard<std::mutex> l(mutex_); return active_; }
 bool ConfigManager::SetActiveModel(int i){ std::lock_guard<std::mutex> l(mutex_); if(i<0||i>=(int)models_.size()) return false; active_=i; return true; }
 bool ConfigManager::Upsert(const ModelConfig&m,int i){ std::lock_guard<std::mutex> l(mutex_); if(i<0||i>=(int)models_.size()) models_.push_back(m); else models_[i]=m; return true; }
-bool ConfigManager::Remove(int i){ std::lock_guard<std::mutex> l(mutex_); if(i<0||i>=(int)models_.size()) return false; models_.erase(models_.begin()+i); if(active_>=(int)models_.size()) active_=0; return true; }
+bool ConfigManager::Remove(int i){
+  std::lock_guard<std::mutex> l(mutex_);
+  if(i<0||i>=(int)models_.size()) return false;
+  models_.erase(models_.begin()+i);
+  if(models_.empty()) active_=0;
+  else if(active_>i) --active_;
+  else if(active_==i && active_>=(int)models_.size()) active_=0;
+  return true;
+}

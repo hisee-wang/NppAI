@@ -179,25 +179,25 @@ public:
   {
       if (!args)
           return S_OK;
-  
+
       LPWSTR value = nullptr;
-  
+
       // 优先尝试读取普通字符串
       HRESULT hr = args->TryGetWebMessageAsString(&value);
-  
+
       // 如果不是字符串，则读取 JSON 对象
       if (FAILED(hr))
       {
           value = nullptr;
           hr = args->get_WebMessageAsJson(&value);
       }
-  
+
       if (SUCCEEDED(hr) && value)
       {
           owner_->OnMessage(value);
           CoTaskMemFree(value);
       }
-  
+
       return S_OK;
   }
 private: WebViewHost* owner_;
@@ -231,6 +231,7 @@ bool WebViewHost::Initialize(HWND parent) {
     parent_ = parent;
     closing_ = false;
     ready_ = false;
+    pageLoaded_ = false;
     lastError_.clear();
     logLine(L"Initialize: begin");
 
@@ -389,6 +390,8 @@ void WebViewHost::OnNavigationCompleted(HRESULT error, ICoreWebView2NavigationCo
     logLine(hrText(L"NavigationCompleted get_IsSuccess", hr));
     if (SUCCEEDED(hr) && success) {
         logLine(L"HTML navigation completed successfully");
+        pageLoaded_ = true;
+        DockPanel::Instance().OnPageReady();
         return;
     }
     COREWEBVIEW2_WEB_ERROR_STATUS status = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
@@ -434,6 +437,7 @@ void WebViewHost::PostJson(const nlohmann::json& value) {
 void WebViewHost::Close() {
     closing_ = true;
     ready_ = false;
+    pageLoaded_ = false;
     if (webview_) {
         if (navigationToken_.value) webview_->remove_NavigationCompleted(navigationToken_);
         if (messageToken_.value) webview_->remove_WebMessageReceived(messageToken_);
@@ -450,35 +454,123 @@ void WebViewHost::Close() {
 }
 
 void WebViewHost::OnMessage(const std::wstring& text) {
-  try {
-    auto j = nlohmann::json::parse(narrow(text));
-    std::string type = j.value("type", "");
-    if (type == "send") {
-      g_cancel = false;
-      std::vector<ChatMessage> messages;
-      messages.push_back({"system", "You are a helpful programming assistant. Answer in the user's language. Do not claim to edit files."});
-      for (auto& x : j.value("messages", nlohmann::json::array())) messages.push_back({x.value("role", "user"), x.value("content", "")});
-      auto models = ConfigManager::Instance().Models();
-      int idx = ConfigManager::Instance().ActiveModel();
-      if (models.empty()) { DockPanel::Instance().PostDone(false, "No model configured"); return; }
-      AIClient::Start(models[std::min(idx, (int)models.size() - 1)], std::move(messages), &g_cancel,
-        [](const std::string& s) { DockPanel::Instance().PostChunk(s); },
-        [](bool ok, const std::string& e) { DockPanel::Instance().PostDone(ok, e); });
-    } else if (type == "stop") {
-      g_cancel = true;
-    } else if (type == "addSelection") {
-      auto s = EditorContext::SelectedText(g_nppData._scintillaMainHandle);
-      PostJson({{"type", "context"}, {"label", "Selection"}, {"content", narrow(s)}});
-    } else if (type == "addDocument") {
-      auto s = EditorContext::CurrentDocument(g_nppData._scintillaMainHandle);
-      PostJson({{"type", "context"}, {"label", "Current document"}, {"content", narrow(s)}});
-    } else if (type == "getModels") {
-      auto models = ConfigManager::Instance().Models();
-      nlohmann::json items = nlohmann::json::array();
-      for (auto& m : models) items.push_back({{"name", narrow(m.name)}});
-      PostJson({{"type", "models"}, {"items", items}, {"active", ConfigManager::Instance().ActiveModel()}});
+    using json = nlohmann::json;
+    auto& config = ConfigManager::Instance();
+
+    auto sendModels = [this, &config](const char* responseType = "models") {
+        json items = json::array();
+        const auto models = config.Models();
+        for (const auto& m : models) {
+            items.push_back({
+                {"name", narrow(m.name)},
+                {"baseUrl", narrow(m.baseUrl)},
+                {"apiKey", narrow(m.apiKey)},
+                {"model", narrow(m.model)},
+                {"temperature", m.temperature},
+                {"maxTokens", m.maxTokens}
+            });
+        }
+        PostJson({{"type", responseType}, {"items", items},
+                  {"active", config.ActiveModel()},
+                  {"configPath", narrow(config.ConfigPath())}});
+    };
+
+    auto modelFromJson = [](const json& value) {
+        ModelConfig model;
+        model.name = widen(value.value("name", std::string()));
+        model.baseUrl = widen(value.value("baseUrl", std::string()));
+        model.apiKey = widen(value.value("apiKey", std::string()));
+        model.model = widen(value.value("model", std::string()));
+        model.temperature = value.value("temperature", 0.3);
+        model.maxTokens = value.value("maxTokens", 8192);
+        return model;
+    };
+
+    try {
+        const json j = json::parse(narrow(text));
+        const std::string type = j.value("type", "");
+
+        if (type == "send") {
+            g_cancel = false;
+            std::vector<ChatMessage> messages;
+            messages.push_back({"system", "You are a helpful programming assistant. Answer in the user's language. Do not claim to edit files."});
+            for (const auto& x : j.value("messages", json::array()))
+                messages.push_back({x.value("role", "user"), x.value("content", "")});
+
+            const auto models = config.Models();
+            const int index = config.ActiveModel();
+            if (models.empty()) {
+                DockPanel::Instance().PostDone(false, "No model configured. Open Model Settings first.");
+                return;
+            }
+            AIClient::Start(models[std::min(index, static_cast<int>(models.size()) - 1)],
+                std::move(messages), &g_cancel,
+                [](const std::string& chunk) { DockPanel::Instance().PostChunk(chunk); },
+                [](bool ok, const std::string& error) { DockPanel::Instance().PostDone(ok, error); });
+        } else if (type == "stop") {
+            g_cancel = true;
+        } else if (type == "addSelection") {
+            const auto selected = EditorContext::SelectedText(g_nppData._scintillaMainHandle);
+            PostJson({{"type", "context"}, {"label", "Selection"}, {"content", narrow(selected)}});
+        } else if (type == "addDocument") {
+            const auto document = EditorContext::CurrentDocument(g_nppData._scintillaMainHandle);
+            PostJson({{"type", "context"}, {"label", "Current document"}, {"content", narrow(document)}});
+        } else if (type == "getModels" || type == "refreshModels") {
+            sendModels();
+        } else if (type == "setActiveModel") {
+            const int index = j.value("index", -1);
+            const bool ok = config.SetActiveModel(index) && config.Save();
+            PostJson({{"type", "activeModelChanged"}, {"ok", ok},
+                      {"active", config.ActiveModel()},
+                      {"message", ok ? "Default model updated." : "Invalid model selection or configuration save failed."}});
+            sendModels();
+        } else if (type == "saveModel") {
+            const int index = j.value("index", -1);
+            if (!j.contains("model") || !j["model"].is_object()) {
+                PostJson({{"type", "modelSaved"}, {"ok", false}, {"message", "Model data is missing."}});
+                return;
+            }
+            ModelConfig model = modelFromJson(j["model"]);
+            if (model.name.empty() || model.baseUrl.empty() || model.model.empty()) {
+                PostJson({{"type", "modelSaved"}, {"ok", false},
+                          {"message", "Name, API Base URL and Model are required."}});
+                return;
+            }
+            const int savedIndex = (index >= 0 && index < static_cast<int>(config.Models().size()))
+                ? index : static_cast<int>(config.Models().size());
+            const bool ok = config.Upsert(model, index) && config.Save();
+            PostJson({{"type", "modelSaved"}, {"ok", ok}, {"index", savedIndex},
+                      {"message", ok ? "Model configuration saved." : "Could not save models.json."}});
+            sendModels();
+        } else if (type == "deleteModel") {
+            const int index = j.value("index", -1);
+            const bool ok = config.Remove(index) && config.Save();
+            PostJson({{"type", "modelDeleted"}, {"ok", ok},
+                      {"message", ok ? "Model deleted." : "Could not delete model."}});
+            sendModels();
+        } else if (type == "testModel") {
+            if (!j.contains("model") || !j["model"].is_object()) {
+                PostJson({{"type", "testResult"}, {"ok", false}, {"message", "Model data is missing."}});
+                return;
+            }
+            ModelConfig model = modelFromJson(j["model"]);
+            if (model.baseUrl.empty() || model.model.empty()) {
+                PostJson({{"type", "testResult"}, {"ok", false},
+                          {"message", "API Base URL and Model are required."}});
+                return;
+            }
+            PostJson({{"type", "testStarted"}, {"message", "Testing model connection..."}});
+            AIClient::TestConnection(model, [](bool ok, const std::string& message) {
+                DockPanel::Instance().PostWebMessage({
+                    {"type", "testResult"}, {"ok", ok}, {"message", message}
+                });
+            });
+        } else if (type == "getConfigPath") {
+            PostJson({{"type", "configPath"}, {"path", narrow(config.ConfigPath())}});
+        }
+    } catch (const std::exception& e) {
+        PostJson({{"type", "error"}, {"message", std::string("Invalid UI message: ") + e.what()}});
+    } catch (...) {
+        PostJson({{"type", "error"}, {"message", "Invalid UI message."}});
     }
-  } catch (...) {
-    PostJson({{"type", "error"}, {"message", "Invalid UI message"}});
-  }
 }

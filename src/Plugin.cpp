@@ -158,8 +158,7 @@ void ToggleNppAI()
 
 void OpenSettings()
 {
-    // Model settings are currently exposed by the chat UI toolbar.
-    DockPanel::Instance().Show(true);
+    DockPanel::Instance().OpenSettings();
 }
 
 void HideNppAI()

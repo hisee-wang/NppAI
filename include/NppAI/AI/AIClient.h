@@ -8,4 +8,6 @@ public:
   using DoneCallback = std::function<void(bool, const std::string&)>;
   static void Start(const ModelConfig& model, std::vector<ChatMessage> messages,
                     std::atomic_bool* cancel, ChunkCallback chunk, DoneCallback done);
+  // Performs a short non-streaming chat-completions request on a worker thread.
+  static void TestConnection(const ModelConfig& model, DoneCallback done);
 };

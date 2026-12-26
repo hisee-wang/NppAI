@@ -13,6 +13,7 @@ constexpr wchar_t kWindowClassName[] = L"NppAI_DockingPanelWindow";
 constexpr wchar_t kPanelTitle[] = L"NppAI";
 constexpr wchar_t kPluginModuleName[] = L"NppAI.dll";
 constexpr int kShowCommandIndex = 0; // FuncItem[0] is "Show NppAI".
+constexpr UINT WM_NPPAI_WEB_MESSAGE = WM_APP + 0x3A2;
 
 // Keep the WebViewHost heap-owned so its COM teardown can be performed
 // explicitly on the Notepad++ UI thread during NPPN_SHUTDOWN/WM_DESTROY,
@@ -137,6 +138,7 @@ bool DockPanel::Create(HWND npp) {
     // A WebView2 failure must not undo successful Docking Manager registration.
     const std::wstring pagePath = getWebPagePath();
     webInitialized_ = false; // Ready is set only by the asynchronous Controller callback.
+    pageReady_ = false;
     webInitErrorShown_ = false;
     const bool requestAccepted = webHost()->Initialize(hwnd_);
     if (requestAccepted) {
@@ -154,6 +156,29 @@ bool DockPanel::Create(HWND npp) {
     }
 
     return true;
+}
+
+void DockPanel::OpenSettings() {
+    Show(true);
+    settingsPending_ = true;
+    if (pageReady_ && webInitialized_) {
+        WebViewHost* host = webHostSlot();
+        if (host && host->IsReady()) {
+            host->PostJson({{"type", "openSettings"}});
+            settingsPending_ = false;
+        }
+    }
+}
+
+void DockPanel::OnPageReady() {
+    pageReady_ = true;
+    if (!settingsPending_ || !webInitialized_)
+        return;
+    WebViewHost* host = webHostSlot();
+    if (host && host->IsReady()) {
+        host->PostJson({{"type", "openSettings"}});
+        settingsPending_ = false;
+    }
 }
 
 void DockPanel::SetWebViewState(bool ready, const std::wstring& error) {
@@ -190,6 +215,8 @@ void DockPanel::Shutdown() {
     if (instance)
         instance->Close();
     webInitialized_ = false;
+    pageReady_ = false;
+    settingsPending_ = false;
 }
 
 void DockPanel::Show(bool visible) {
@@ -258,6 +285,13 @@ LRESULT DockPanel::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         GetClientRect(hwnd_, &rect);
         if (webInitialized_)
             webHost()->Resize(rect);
+        return 0;
+    }
+
+    case WM_NPPAI_WEB_MESSAGE: {
+        std::unique_ptr<nlohmann::json> payload(reinterpret_cast<nlohmann::json*>(lParam));
+        if (payload && webInitialized_)
+            webHost()->PostJson(*payload);
         return 0;
     }
 
@@ -338,5 +372,16 @@ void DockPanel::PostDone(bool ok, std::string message) {
         return;
 
     if (!PostMessageW(hwnd_, WM_NPPAI_STREAM_DONE, ok ? 1 : 0, reinterpret_cast<LPARAM>(payload)))
+        delete payload;
+}
+
+
+void DockPanel::PostWebMessage(nlohmann::json value) {
+    if (!hwnd_ || !IsWindow(hwnd_))
+        return;
+    auto* payload = new (std::nothrow) nlohmann::json(std::move(value));
+    if (!payload)
+        return;
+    if (!PostMessageW(hwnd_, WM_NPPAI_WEB_MESSAGE, 0, reinterpret_cast<LPARAM>(payload)))
         delete payload;
 }

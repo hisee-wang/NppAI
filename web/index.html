@@ -1,1 +1,68 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NppAI</title><link rel="stylesheet" href="css/app.css"></head><body><header><b>NppAI</b><select id="model"><option>加载模型...</option></select><button id="settings" title="模型设置">⚙</button></header><main id="messages"><div class="welcome"><h2>你好，我是 NppAI</h2><p>添加代码或文件上下文，然后开始提问。</p></div></main><section id="attachments"></section><nav><button id="selection">＋ 选中代码</button><button id="document">＋ 当前文件</button><button id="file">＋ 文件</button><button id="clear">清空</button></nav><footer><textarea id="prompt" rows="3" placeholder="输入问题... (Enter 发送，Shift+Enter 换行)"></textarea><div class="actions"><span id="status">就绪</span><button id="stop" class="secondary">停止</button><button id="send">发送 ↑</button></div></footer><script src="vendor/markdown-it.min.js"></script><script src="vendor/highlight.min.js"></script><script src="js/app.js"></script></body></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>NppAI</title>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <header>
+    <b>NppAI</b>
+    <select id="model" title="当前模型"><option>加载模型...</option></select>
+    <button id="settings" title="模型设置" aria-label="模型设置">⚙</button>
+  </header>
+  <main id="messages">
+    <div class="welcome"><h2>你好，我是 NppAI</h2><p>添加代码或文件上下文，然后开始提问。</p></div>
+  </main>
+  <section id="attachments"></section>
+  <nav>
+    <button id="selection">＋ 选中代码</button>
+    <button id="document">＋ 当前文件</button>
+    <button id="file">＋ 文件</button>
+    <button id="clear">清空</button>
+  </nav>
+  <footer>
+    <textarea id="prompt" rows="3" placeholder="输入问题... (Enter 发送，Shift+Enter 换行)"></textarea>
+    <div class="actions"><span id="status">就绪</span><button id="stop" class="secondary">停止</button><button id="send">发送 ↑</button></div>
+  </footer>
+
+  <div id="settingsOverlay" class="overlay hidden">
+    <section class="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <header class="settings-header">
+        <div><b id="settingsTitle">模型设置</b><small>管理 OpenAI 兼容接口及本地模型</small></div>
+        <button id="settingsClose" class="icon-button" title="关闭">✕</button>
+      </header>
+      <div class="settings-body">
+        <aside class="model-sidebar">
+          <div class="sidebar-title"><b>模型列表</b><button id="addModel">＋ 添加</button></div>
+          <div id="modelList" class="model-list"></div>
+          <div class="config-path"><small>配置文件</small><code id="configPath">读取中...</code></div>
+        </aside>
+        <div class="model-editor">
+          <div class="field"><label for="cfgName">配置名称 *</label><input id="cfgName" placeholder="例如：本地 Qwen"></div>
+          <div class="field"><label for="cfgBaseUrl">API Base URL *</label><input id="cfgBaseUrl" placeholder="http://127.0.0.1:8000/v1"></div>
+          <div class="field"><label for="cfgApiKey">API Key</label><input id="cfgApiKey" type="password" autocomplete="off" placeholder="本地模型可留空"></div>
+          <div class="field"><label for="cfgModel">Model *</label><input id="cfgModel" placeholder="例如：qwen3.8-27b"></div>
+          <div class="field-grid">
+            <div class="field"><label for="cfgTemperature">Temperature</label><input id="cfgTemperature" type="number" min="0" max="2" step="0.1" value="0.3"></div>
+            <div class="field"><label for="cfgMaxTokens">Max Tokens</label><input id="cfgMaxTokens" type="number" min="1" max="131072" step="1" value="8192"></div>
+          </div>
+          <div id="settingsStatus" class="settings-status" aria-live="polite">选择一个模型，或添加新模型。</div>
+          <div class="settings-actions">
+            <button id="testModel" class="secondary">测试连接</button>
+            <button id="deleteModel" class="danger">删除</button>
+            <span class="action-spacer"></span>
+            <button id="saveModel" class="primary">保存配置</button>
+          </div>
+        </div>
+      </div>
+      <div class="settings-footer"><span>提示：保存后立即生效；API Key 当前以本地 JSON 配置保存。</span></div>
+    </section>
+  </div>
+
+  <script src="vendor/markdown-it.min.js"></script>
+  <script src="vendor/highlight.min.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
