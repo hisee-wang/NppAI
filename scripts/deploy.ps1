@@ -1,4 +1,4 @@
-
+﻿
 param(
     [string]$NotepadPlusPlusDir = "$env:ProgramFiles\Notepad++",
     [string]$MsysRoot = "C:\msys64"
@@ -64,8 +64,45 @@ if (!(Test-Path $WebDir)) {
 
 Copy-Item $WebDir (Join-Path $Dest "web") -Recurse -Force
 
+# ---------------------------------------------------------
+# 2.1 Download the official Mozilla CA bundle for libcurl
+# ---------------------------------------------------------
+
+$CaBundle = Join-Path $Dest "cacert.pem"
+$CaBundleUrl = "https://curl.se/ca/cacert.pem"
+
 Write-Host ""
-Write-Host "Main plugin files copied."
+Write-Host "===== Downloading TLS CA bundle =====" -ForegroundColor Cyan
+Write-Host "URL    : $CaBundleUrl"
+Write-Host "Target : $CaBundle"
+
+try {
+    Invoke-WebRequest -Uri $CaBundleUrl -OutFile $CaBundle -UseBasicParsing
+} catch {
+    throw "Failed to download the official CA bundle from $CaBundleUrl. Details: $($_.Exception.Message)"
+}
+
+if (!(Test-Path $CaBundle)) {
+    throw "CA bundle download did not create the expected file: $CaBundle"
+}
+
+$CaInfo = Get-Item $CaBundle
+if ($CaInfo.Length -lt 100KB) {
+    Remove-Item $CaBundle -Force -ErrorAction SilentlyContinue
+    throw "Downloaded cacert.pem is unexpectedly small ($($CaInfo.Length) bytes). Deployment aborted."
+}
+
+$HasPemCertificate = Select-String -LiteralPath $CaBundle `
+    -Pattern "-----BEGIN CERTIFICATE-----" -SimpleMatch -Quiet -ErrorAction Stop
+if (!$HasPemCertificate) {
+    Remove-Item $CaBundle -Force -ErrorAction SilentlyContinue
+    throw "Downloaded cacert.pem does not look like a PEM certificate bundle. Deployment aborted."
+}
+
+Write-Host "CA bundle downloaded: $($CaInfo.Length) bytes" -ForegroundColor Green
+
+Write-Host ""
+Write-Host "Main plugin files and TLS CA bundle copied."
 
 # ---------------------------------------------------------
 # 3. Windows system DLL exclusions
@@ -284,7 +321,7 @@ foreach ($name in $Copied.Keys) {
 }
 
 # Verify main DLLs
-foreach ($name in @("NppAI.dll", "WebView2Loader.dll")) {
+foreach ($name in @("NppAI.dll", "WebView2Loader.dll", "cacert.pem")) {
 
     $file = Join-Path $Dest $name
 
@@ -303,6 +340,7 @@ Write-Host " NppAI Deployment Successful" -ForegroundColor Green
 Write-Host "========================================" -ForegroundColor Cyan
 
 Write-Host "Plugin DLLs : 2"
+Write-Host "TLS CA bundle: cacert.pem"
 Write-Host "Runtime DLLs: $($Copied.Count)"
 Write-Host "System DLLs : $SystemCount"
 Write-Host "Target      : $Dest"
