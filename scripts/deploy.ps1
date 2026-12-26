@@ -39,4 +39,36 @@ if ((Test-Path $ldd) -and (Test-Path $cygpath) -and (Test-Path $ucrtBin)) {
   }
 }
 
+# ---------------------------------------------------------
+# Explicit MinGW runtime dependencies
+# ---------------------------------------------------------
+
+$requiredDlls = @(
+    "libcurl-4.dll",
+    "libwinpthread-1.dll"
+)
+
+foreach ($name in $requiredDlls) {
+
+    $source = Join-Path $ucrtBin $name
+    $target = Join-Path $Dest $name
+
+    if (!(Test-Path $source)) {
+        throw "Required runtime DLL not found: $source"
+    }
+
+    Copy-Item $source $target -Force
+
+    Write-Host "Runtime dependency copied: $name"
+}
+
+# Verify required runtime DLLs
+foreach ($name in $requiredDlls) {
+    if (!(Test-Path (Join-Path $Dest $name))) {
+        throw "Missing runtime dependency: $name"
+    }
+}
+
+Write-Host "Runtime dependency verification passed."
+
 Write-Host "Installed NppAI to $Dest. Restart Notepad++ to load it." -ForegroundColor Green
