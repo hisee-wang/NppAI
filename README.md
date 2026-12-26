@@ -1,6 +1,22 @@
-# NppAI SSL CA bundle fix
+# NppAI for Notepad++
 
-This patch makes libcurl use the official Mozilla CA bundle shipped beside `NppAI.dll`.
+  NppAI is an AI assistant plugin for Notepad++.
+
+  ## Features
+  - OpenAI-compatible API support.
+  - DeepSeek API integration.
+  - Multiple model configuration and switching.
+  - Streaming AI responses.
+  - Markdown rendering, including tables and code blocks.
+  - Code block copy support.
+  - Selected text and current document context.
+  - WebView2-based chat interface.
+  - Automatic SSL CA certificate deployment.
+
+<img width="1920" height="1032" alt="image" src="https://github.com/user-attachments/assets/f8b7dbf1-eebc-4b7b-9f1c-31aaf47d159c" />
+<img width="355" height="942" alt="image" src="https://github.com/user-attachments/assets/22d0fa44-22ca-482b-b732-1408673efc66" />
+<img width="355" height="942" alt="image" src="https://github.com/user-attachments/assets/4e367241-659d-45d9-9158-0caa61ca835e" />
+<img width="435" height="942" alt="image" src="https://github.com/user-attachments/assets/928fda92-99f2-4ce1-be50-63f737defa17" />
 
 ## Files to replace
 
