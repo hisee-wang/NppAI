@@ -120,7 +120,9 @@ $SystemDlls = @(
     "powrprof.dll",
     "wtsapi32.dll",
     "psapi.dll",
-    "comdlg32.dll"
+    "comdlg32.dll",
+    "wldap32.dll",
+    "wsock32.dll"
 )
 
 # ---------------------------------------------------------
@@ -216,18 +218,33 @@ while ($Queue.Count -gt 0) {
 
         # Locate dependency in UCRT64
         $Source = Join-Path $UcrtBin $DllName
-
+        
+        # First: check MSYS2 runtime directory
         if (!(Test-Path $Source)) {
+        
+            # Second: check Windows native system directory
+            $WindowsSystemDll = Join-Path `
+                "$env:WINDIR\System32" `
+                $DllName
+        
+            if (Test-Path $WindowsSystemDll) {
+                Write-Host "  - Windows system DLL: $DllName" -ForegroundColor DarkGray
+                $SystemCount++
+                continue
+            }
+        
+            # Third: unresolved dependency
             throw @"
-Missing dependency: $DllName
-
-Required by : $CurrentName
-Search path : $UcrtBin
-
-Please inspect the dependency manually.
-Deployment aborted.
-"@
+        Missing dependency: $DllName
+        
+        Required by : $CurrentName
+        MSYS2 path  : $UcrtBin
+        Windows path: $WindowsSystemDll
+        
+        Deployment aborted.
+        "@
         }
+
 
         # Verify dependency architecture
         $depFormat = & $Objdump -f $Source 2>&1
