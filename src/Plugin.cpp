@@ -14,7 +14,7 @@ FuncItem g_items[4]{};
 ShortcutKey g_shortcut{true, true, false, 'I'};
 
 constexpr const wchar_t* kPluginName = L"NppAI";
-constexpr const wchar_t* kPluginVersion = L"1.0.0";
+constexpr const wchar_t* kPluginVersion = L"1.01";
 constexpr const wchar_t* kGitHubUrl =
     L"https://github.com/hisee-wang/NppAI";
 

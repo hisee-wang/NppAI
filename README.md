@@ -1,122 +1,49 @@
-# NppAI V1.0 — MinGW-w64 / UCRT64 development baseline
+# NppAI SSL CA bundle fix
 
-NppAI is a read-only AI assistant panel for Notepad++ x64. The intended UI is HTML/CSS/JavaScript hosted by Microsoft WebView2; native code handles the Notepad++ plugin ABI, editor context, model configuration, and OpenAI-compatible HTTP/SSE.
+This patch makes libcurl use the official Mozilla CA bundle shipped beside `NppAI.dll`.
 
-## Toolchain decision
+## Files to replace
 
-This project targets **MSYS2 UCRT64 + MinGW-w64 GCC + CMake + Ninja** and is built from **Windows PowerShell**. Visual Studio IDE and MSVC are not required.
+- `src/AI/AIClient.cpp`
+- `include/NppAI/AI/AIClient.h`
+- `scripts/deploy.ps1`
 
-WebView2 is accessed through its COM interfaces. `WebView2Loader.dll` is loaded dynamically with `LoadLibraryW`/`GetProcAddress`; the MSVC-only `WebView2LoaderStatic.lib` is not linked. The WebView2 headers are still required.
+No changes are required in `WebViewHost.cpp` or `web/js/app.js` for this fix. The supplied versions were reviewed: the connection test already reports the callback result to the UI, and the host correctly invokes `AIClient::TestConnection`.
 
-## 1. Install the toolchain
+## Behavior
 
-Install [MSYS2](https://www.msys2.org/). Open **MSYS2 UCRT64** from the Start menu and run:
+- `deploy.ps1` downloads `https://curl.se/ca/cacert.pem` into the staged plugin directory as `cacert.pem`.
+- The deployment script validates that the file exists, is larger than 100 KB, and contains PEM certificate data.
+- Both streaming chat and the connection test resolve `cacert.pem` relative to the loaded `NppAI.dll`, independent of the current working directory.
+- TLS peer verification and hostname verification remain enabled. No insecure SSL bypass is introduced.
 
-```bash
-pacman -Syu
-```
+## Apply
 
-If MSYS2 asks to close the terminal, close it, reopen **MSYS2 UCRT64**, and run `pacman -Syu` again. Then install:
-
-```bash
-pacman -S --needed \
-  mingw-w64-ucrt-x86_64-gcc \
-  mingw-w64-ucrt-x86_64-cmake \
-  mingw-w64-ucrt-x86_64-ninja \
-  mingw-w64-ucrt-x86_64-curl \
-  mingw-w64-ucrt-x86_64-nlohmann-json \
-  mingw-w64-ucrt-x86_64-pkgconf \
-  git \
-  unzip
-```
-
-The default MSYS2 installation path assumed by the scripts is `C:\msys64`. If yours differs, pass `-MsysRoot` to the scripts.
-
-## 2. Download SDK headers and WebView2 loader
-
-From Windows PowerShell, change to the NppAI project directory and run:
+Copy the three files into the corresponding paths in your repository, then run:
 
 ```powershell
-.\scripts\setup.ps1 -DownloadSdk
+git diff --check
+git status
 ```
 
-The script retrieves:
-
-- `PluginInterface.h`, `Notepad_plus_msgs.h`, and the official `DockingFeature/Docking.h` from the Notepad++ plugin template;
-- `Scintilla.h` and `Sci_Position.h` from the Notepad++ source tree;
-- `WebView2.h` and companion headers plus the x64 `WebView2Loader.dll` from the Microsoft.Web.WebView2 NuGet package.
-
-Git and internet access are required for this one-time setup. The WebView2 Evergreen Runtime must also be installed on the target Windows machine.
-
-## 3. Build from PowerShell
+Commit and push:
 
 ```powershell
-.\scripts\build.ps1 -Config Release
+git add src/AI/AIClient.cpp include/NppAI/AI/AIClient.h scripts/deploy.ps1
+git commit -m "Bundle CA certificates for libcurl TLS"
+git push
 ```
 
-Debug build:
+GitHub Actions deployment should then include `cacert.pem` in the NppAI plugin folder and ZIP artifact.
 
-```powershell
-.\scripts\build.ps1 -Config Debug
-```
+## Important
 
-Clean rebuild:
+The deployment job now needs outbound HTTPS access to `curl.se` when packaging. If that download fails, deployment deliberately fails instead of publishing a plugin package without its CA bundle.
 
-```powershell
-.\scripts\build.ps1 -Config Release -Clean
-```
 
-Expected output:
+## V1.01 UI refinements
 
-```text
-build\bin\NppAI.dll
-build\bin\WebView2Loader.dll
-build\bin\web\...
-```
-
-## 4. Deploy for testing
-
-Close Notepad++ before deployment. Then run PowerShell as needed for the install location:
-
-```powershell
-.\scripts\deploy.ps1
-```
-
-Default destination:
-
-```text
-%ProgramFiles%\Notepad++\plugins\NppAI\
-  NppAI.dll
-  WebView2Loader.dll
-  web\...
-```
-
-Restart Notepad++. The plugin should appear under **Plugins > NppAI** if the current source has successfully built and its plugin ABI headers match the installed Notepad++ version.
-
-## Current implementation status — important
-
-This is a toolchain migration and engineering baseline, **not yet a feature-complete V1.0 release**. In particular:
-
-- The panel is registered with Notepad++'s Docking Manager using `NPPM_DMMREGASDCKDLG`, `NPPM_DMMSHOW`, and `NPPM_DMMHIDE`. The registration is performed after `NPPN_READY`; runtime behavior still needs verification on the target Notepad++ installation.
-- The file picker and model CRUD settings UI are not complete. Model configuration can currently be edited in `%APPDATA%\NppAI\models.json`.
-- `web/vendor/markdown-it.min.js` and `web/vendor/highlight.min.js` are placeholders/instructions, not bundled libraries yet. The UI falls back to escaped plain text until the libraries are supplied.
-- WebView2 COM cleanup is initiated on `NPPN_SHUTDOWN`; asynchronous callback lifetime, cancellation, and full WebView2 lifecycle still require runtime testing in Notepad++.
-- This environment cannot execute Windows GCC/MSYS2 or load a Windows plugin, so this source package has **not** been compiled or runtime-tested here. Do not assume a successful build until the local PowerShell build completes.
-
-The editor integration is read-only: no code replacement or file writes are performed by the AI feature.
-
-## Useful commands
-
-```powershell
-C:\msys64\ucrt64\bin\g++.exe --version
-C:\msys64\ucrt64\bin\cmake.exe --version
-C:\msys64\ucrt64\bin\ninja.exe --version
-```
-
-## References
-
-- [MSYS2 UCRT64 environment](https://www.msys2.org/docs/environments/)
-- [MinGW-w64 on MSYS2](https://www.mingw-w64.org/getting-started/msys2/)
-- [Notepad++ plugin template](https://github.com/npp-plugins/plugintemplate)
-- [Microsoft WebView2 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2)
-- [WebView2 API reference](https://learn.microsoft.com/microsoft-edge/webview2/)
+- Built-in safe Markdown rendering; no external JS library required.
+- Fixed horizontal overflow in chat messages; code blocks scroll independently.
+- Added copy buttons to fenced code blocks.
+- Updated About dialog version to 1.01.

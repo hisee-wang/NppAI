@@ -11,10 +11,110 @@
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({
     '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
   }[c]));
-  function md(value) {
-    if (window.markdownit) return window.markdownit({html:false,linkify:true,breaks:true}).render(value);
-    return '<pre>' + esc(value) + '</pre>';
+  function inlineMd(text) {
+    let out = esc(text);
+    // Inline code is protected first so emphasis markers inside it remain literal.
+    const code = [];
+    out = out.replace(/`([^`]+)`/g, (_, value) => {
+      const token = '\u0000' + code.length + '\u0000';
+      code.push('<code>' + value + '</code>');
+      return token;
+    });
+    out = out
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+        '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/__([^_]+)__/g, '<strong>$1</strong>')
+      .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+      .replace(/~~([^~]+)~~/g, '<del>$1</del>');
+    return out.replace(/\u0000(\d+)\u0000/g, (_, i) => code[Number(i)]);
   }
+
+  function md(value) {
+    const lines = String(value ?? '').replace(/\r\n?/g, '\n').split('\n');
+    const html = [];
+    let paragraph = [], listType = '', listItems = [], quote = [], codeLines = null;
+
+    const flushParagraph = () => {
+      if (paragraph.length) {
+        html.push('<p>' + paragraph.map(inlineMd).join('<br>') + '</p>');
+        paragraph = [];
+      }
+    };
+    const flushList = () => {
+      if (!listItems.length) return;
+      const tag = listType === 'ol' ? 'ol' : 'ul';
+      html.push('<' + tag + '>' + listItems.map(x => '<li>' + inlineMd(x) + '</li>').join('') + '</' + tag + '>');
+      listItems = []; listType = '';
+    };
+    const flushQuote = () => {
+      if (quote.length) {
+        html.push('<blockquote>' + md(quote.join('\n')) + '</blockquote>');
+        quote = [];
+      }
+    };
+    const codeBlock = source => {
+      const encoded = btoa(unescape(encodeURIComponent(source)));
+      return '<div class="code-block"><div class="code-toolbar"><span>代码</span>' +
+        '<button class="copy-code" type="button" data-code="' + encoded + '">复制</button></div>' +
+        '<pre><code>' + esc(source) + '</code></pre></div>';
+    };
+
+    for (const line of lines) {
+      if (codeLines !== null) {
+        if (/^\s*```/.test(line)) {
+          html.push(codeBlock(codeLines.join('\n')));
+          codeLines = null;
+        } else codeLines.push(line);
+        continue;
+      }
+      const fence = line.match(/^\s*```(?:[\w+-]+)?\s*$/);
+      if (fence) {
+        flushParagraph(); flushList(); flushQuote();
+        codeLines = [];
+        continue;
+      }
+      if (!line.trim()) {
+        flushParagraph(); flushList(); flushQuote();
+        continue;
+      }
+      const heading = line.match(/^(#{1,6})\s+(.+)$/);
+      if (heading) {
+        flushParagraph(); flushList(); flushQuote();
+        const level = heading[1].length;
+        html.push('<h' + level + '>' + inlineMd(heading[2]) + '</h' + level + '>');
+        continue;
+      }
+      if (/^\s*(---+|___+|\*\*\*+)\s*$/.test(line)) {
+        flushParagraph(); flushList(); flushQuote();
+        html.push('<hr>');
+        continue;
+      }
+      const quoteLine = line.match(/^\s*>\s?(.*)$/);
+      if (quoteLine) {
+        flushParagraph(); flushList();
+        quote.push(quoteLine[1]);
+        continue;
+      } else flushQuote();
+
+      const ordered = line.match(/^\s*\d+[.)]\s+(.+)$/);
+      const unordered = line.match(/^\s*[-*+]\s+(.+)$/);
+      if (ordered || unordered) {
+        flushParagraph();
+        const nextType = ordered ? 'ol' : 'ul';
+        if (listType && listType !== nextType) flushList();
+        listType = nextType;
+        listItems.push((ordered || unordered)[1]);
+        continue;
+      }
+      flushList();
+      paragraph.push(line);
+    }
+    if (codeLines !== null) html.push(codeBlock(codeLines.join('\n')));
+    flushParagraph(); flushList(); flushQuote();
+    return html.join('');
+  }
+
   function add(role, text) {
     const box = document.createElement('div');
     box.className = 'message';
@@ -125,6 +225,33 @@
     if (!window.confirm('确定删除模型“' + (models[editingIndex]?.name || '') + '”吗？')) return;
     sendHost({type:'deleteModel',index:editingIndex});
     $('settingsStatus').textContent = '正在删除...';
+  }
+
+  $('messages').addEventListener('click', e => {
+    const button = e.target.closest('.copy-code');
+    if (!button) return;
+    try {
+      const text = decodeURIComponent(escape(atob(button.dataset.code || '')));
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => {
+          button.textContent = '已复制';
+          setTimeout(() => button.textContent = '复制', 1200);
+        }).catch(() => fallbackCopy(text, button));
+      } else fallbackCopy(text, button);
+    } catch (_) {
+      button.textContent = '复制失败';
+    }
+  });
+  function fallbackCopy(text, button) {
+    const area = document.createElement('textarea');
+    area.value = text; area.style.position = 'fixed'; area.style.opacity = '0';
+    document.body.appendChild(area); area.select();
+    try {
+      document.execCommand('copy');
+      button.textContent = '已复制';
+      setTimeout(() => button.textContent = '复制', 1200);
+    } catch (_) { button.textContent = '复制失败'; }
+    area.remove();
   }
 
   $('send').onclick = doSend;
