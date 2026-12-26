@@ -1,74 +1,301 @@
+
 param(
-  [string]$NotepadPlusPlusDir = "$env:ProgramFiles\Notepad++",
-  [string]$MsysRoot = "C:\msys64"
+    [string]$NotepadPlusPlusDir = "$env:ProgramFiles\Notepad++",
+    [string]$MsysRoot = "C:\msys64"
 )
+
 $ErrorActionPreference = "Stop"
+
+# =========================================================
+# NppAI Deployment
+# Recursive MinGW-w64 DLL dependency collection
+# =========================================================
+
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$BuildDll = Join-Path $Root "build\bin\NppAI.dll"
-if (-not (Test-Path $BuildDll)) { throw "NppAI.dll not found. Run scripts/build.ps1 first." }
+
+$BuildDir = Join-Path $Root "build\bin"
+$BuildDll = Join-Path $BuildDir "NppAI.dll"
+$LoaderDll = Join-Path $BuildDir "WebView2Loader.dll"
+$WebDir = Join-Path $Root "web"
+
 $Dest = Join-Path $NotepadPlusPlusDir "plugins\NppAI"
-New-Item -ItemType Directory -Force -Path $Dest | Out-Null
-Copy-Item $BuildDll (Join-Path $Dest "NppAI.dll") -Force
-Copy-Item (Join-Path $Root "build\bin\WebView2Loader.dll") $Dest -Force
-if (Test-Path (Join-Path $Root "build\bin\web")) { Copy-Item (Join-Path $Root "build\bin\web") $Dest -Recurse -Force }
 
-# Copy only MSYS2 UCRT64 runtime DLL dependencies reported by ldd.
-# Never copy Windows system DLLs (KERNEL32, USER32, ntdll, ucrtbase, etc.).
-$ldd = Join-Path $MsysRoot "usr\bin\ldd.exe"
-$cygpath = Join-Path $MsysRoot "usr\bin\cygpath.exe"
-$ucrtBin = Join-Path $MsysRoot "ucrt64\bin"
+$UcrtBin = Join-Path $MsysRoot "ucrt64\bin"
+$Objdump = Join-Path $UcrtBin "objdump.exe"
 
-if ((Test-Path $ldd) -and (Test-Path $cygpath) -and (Test-Path $ucrtBin)) {
-  $ucrtRoot = [System.IO.Path]::GetFullPath($ucrtBin).TrimEnd([char]92) + [char]92
-  $deps = & $ldd $BuildDll 2>$null
+# ---------------------------------------------------------
+# 1. Validate build files and toolchain
+# ---------------------------------------------------------
 
-  foreach ($line in $deps) {
-    if ($line -match '(?:=>\s*)?((?:[A-Za-z]:\\|/)[^\s]+\.dll)') {
-      $dep = $Matches[1]
-      if ($dep.StartsWith('/')) {
-        $dep = (& $cygpath -w $dep).Trim()
-      }
-
-      if (Test-Path $dep) {
-        $depFull = [System.IO.Path]::GetFullPath($dep)
-        if ($depFull.StartsWith($ucrtRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
-          Copy-Item $depFull $Dest -Force
-        }
-      }
-    }
-  }
+if (!(Test-Path $BuildDll)) {
+    throw "NppAI.dll not found: $BuildDll"
 }
 
+if (!(Test-Path $LoaderDll)) {
+    throw "WebView2Loader.dll not found: $LoaderDll"
+}
+
+if (!(Test-Path $Objdump)) {
+    throw "MinGW objdump not found: $Objdump"
+}
+
+if (!(Test-Path $UcrtBin)) {
+    throw "MSYS2 UCRT64 bin not found: $UcrtBin"
+}
+
+New-Item -ItemType Directory -Force -Path $Dest | Out-Null
+
+Write-Host ""
+Write-Host "===== NppAI Deployment =====" -ForegroundColor Cyan
+Write-Host "Source : $BuildDir"
+Write-Host "Target : $Dest"
+Write-Host "MSYS2  : $UcrtBin"
+
 # ---------------------------------------------------------
-# Explicit MinGW runtime dependencies
+# 2. Copy main plugin files
 # ---------------------------------------------------------
 
-$requiredDlls = @(
-    "libcurl-4.dll",
-    "libwinpthread-1.dll"
+Copy-Item $BuildDll $Dest -Force
+Copy-Item $LoaderDll $Dest -Force
+
+if (!(Test-Path $WebDir)) {
+    throw "Web resources not found: $WebDir"
+}
+
+Copy-Item $WebDir (Join-Path $Dest "web") -Recurse -Force
+
+Write-Host ""
+Write-Host "Main plugin files copied."
+
+# ---------------------------------------------------------
+# 3. Windows system DLL exclusions
+# ---------------------------------------------------------
+
+$SystemDlls = @(
+    "kernel32.dll",
+    "kernelbase.dll",
+    "ntdll.dll",
+    "user32.dll",
+    "gdi32.dll",
+    "gdi32full.dll",
+    "advapi32.dll",
+    "shell32.dll",
+    "shlwapi.dll",
+    "ole32.dll",
+    "oleaut32.dll",
+    "combase.dll",
+    "comctl32.dll",
+    "uuid.dll",
+    "ws2_32.dll",
+    "wininet.dll",
+    "winhttp.dll",
+    "bcrypt.dll",
+    "bcryptprimitives.dll",
+    "crypt32.dll",
+    "secur32.dll",
+    "rpcrt4.dll",
+    "imm32.dll",
+    "version.dll",
+    "msvcrt.dll",
+    "ucrtbase.dll",
+    "vcruntime140.dll",
+    "vcruntime140_1.dll",
+    "msvcp140.dll",
+    "msvcp_win.dll",
+    "dbghelp.dll",
+    "dwmapi.dll",
+    "d3d11.dll",
+    "dxgi.dll",
+    "dcomp.dll",
+    "dwrite.dll",
+    "propsys.dll",
+    "setupapi.dll",
+    "iphlpapi.dll",
+    "dnsapi.dll",
+    "normaliz.dll",
+    "winmm.dll",
+    "userenv.dll",
+    "shcore.dll",
+    "cfgmgr32.dll",
+    "powrprof.dll",
+    "wtsapi32.dll",
+    "psapi.dll",
+    "comdlg32.dll"
 )
 
-foreach ($name in $requiredDlls) {
+# ---------------------------------------------------------
+# 4. Recursive dependency collector
+# ---------------------------------------------------------
 
-    $source = Join-Path $ucrtBin $name
-    $target = Join-Path $Dest $name
+$Queue = New-Object System.Collections.Queue
+$Visited = @{}
+$Copied = @{}
 
-    if (!(Test-Path $source)) {
-        throw "Required runtime DLL not found: $source"
+$Queue.Enqueue($BuildDll)
+$Queue.Enqueue($LoaderDll)
+
+$SystemCount = 0
+
+Write-Host ""
+Write-Host "===== Analyzing DLL dependencies =====" -ForegroundColor Cyan
+
+while ($Queue.Count -gt 0) {
+
+    $Current = [string]$Queue.Dequeue()
+
+    $CurrentName = [System.IO.Path]::GetFileName($Current)
+    $CurrentKey = $CurrentName.ToLowerInvariant()
+
+    if ($Visited.ContainsKey($CurrentKey)) {
+        continue
     }
 
-    Copy-Item $source $target -Force
+    $Visited[$CurrentKey] = $true
 
-    Write-Host "Runtime dependency copied: $name"
-}
+    Write-Host ""
+    Write-Host "Analyzing: $CurrentName" -ForegroundColor Yellow
 
-# Verify required runtime DLLs
-foreach ($name in $requiredDlls) {
-    if (!(Test-Path (Join-Path $Dest $name))) {
-        throw "Missing runtime dependency: $name"
+    # -----------------------------------------------------
+    # Verify x64 architecture
+    # -----------------------------------------------------
+
+    $formatOutput = & $Objdump -f $Current 2>&1
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "Cannot inspect architecture: $Current"
+    }
+
+    $formatText = $formatOutput -join "`n"
+
+    if ($formatText -notmatch "pei-x86-64") {
+        throw "Non-x64 DLL detected: $Current"
+    }
+
+    # -----------------------------------------------------
+    # Read PE import table
+    # -----------------------------------------------------
+
+    $output = & $Objdump -p $Current 2>&1
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "objdump failed: $Current"
+    }
+
+    $text = $output -join "`n"
+
+    $matches = [regex]::Matches(
+        $text,
+        '(?im)^\s*DLL Name:\s*(\S+)\s*$'
+    )
+
+    foreach ($match in $matches) {
+
+        $DllName = $match.Groups[1].Value.Trim()
+        $DllKey = $DllName.ToLowerInvariant()
+
+        # Ignore Windows API sets
+        if ($DllKey -match '^(api-ms-win-|ext-ms-win-)') {
+            $SystemCount++
+            continue
+        }
+
+        # Ignore known Windows system DLLs
+        if ($SystemDlls -contains $DllKey) {
+            $SystemCount++
+            continue
+        }
+
+        # Already processed
+        if ($Visited.ContainsKey($DllKey)) {
+            continue
+        }
+
+        if ($Copied.ContainsKey($DllKey)) {
+            continue
+        }
+
+        # Locate dependency in UCRT64
+        $Source = Join-Path $UcrtBin $DllName
+
+        if (!(Test-Path $Source)) {
+            throw @"
+Missing dependency: $DllName
+
+Required by : $CurrentName
+Search path : $UcrtBin
+
+Please inspect the dependency manually.
+Deployment aborted.
+"@
+        }
+
+        # Verify dependency architecture
+        $depFormat = & $Objdump -f $Source 2>&1
+
+        if ($LASTEXITCODE -ne 0 -or
+            ($depFormat -join "`n") -notmatch "pei-x86-64") {
+
+            throw "Invalid or non-x64 dependency: $Source"
+        }
+
+        # Copy dependency
+        Copy-Item $Source $Dest -Force
+
+        $Copied[$DllKey] = $Source
+
+        Write-Host "  + $DllName" -ForegroundColor Green
+
+        # Analyze its dependencies recursively
+        $Queue.Enqueue($Source)
     }
 }
 
-Write-Host "Runtime dependency verification passed."
+# ---------------------------------------------------------
+# 5. Final dependency verification
+# ---------------------------------------------------------
 
-Write-Host "Installed NppAI to $Dest. Restart Notepad++ to load it." -ForegroundColor Green
+Write-Host ""
+Write-Host "===== Dependency verification =====" -ForegroundColor Cyan
+
+foreach ($name in $Copied.Keys) {
+
+    $file = Join-Path $Dest $name
+
+    if (!(Test-Path $file)) {
+        throw "Missing deployed DLL: $name"
+    }
+}
+
+# Verify main DLLs
+foreach ($name in @("NppAI.dll", "WebView2Loader.dll")) {
+
+    $file = Join-Path $Dest $name
+
+    if (!(Test-Path $file)) {
+        throw "Missing plugin file: $name"
+    }
+}
+
+# ---------------------------------------------------------
+# 6. Deployment summary
+# ---------------------------------------------------------
+
+Write-Host ""
+Write-Host "========================================" -ForegroundColor Cyan
+Write-Host " NppAI Deployment Successful" -ForegroundColor Green
+Write-Host "========================================" -ForegroundColor Cyan
+
+Write-Host "Plugin DLLs : 2"
+Write-Host "Runtime DLLs: $($Copied.Count)"
+Write-Host "System DLLs : $SystemCount"
+Write-Host "Target      : $Dest"
+
+Write-Host ""
+Write-Host "Runtime dependencies:"
+
+foreach ($name in ($Copied.Keys | Sort-Object)) {
+    Write-Host "  $name"
+}
+
+Write-Host ""
+Write-Host "NppAI deployment completed." -ForegroundColor Green
