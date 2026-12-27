@@ -291,6 +291,8 @@ LRESULT DockPanel::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
         std::unique_ptr<nlohmann::json> payload(reinterpret_cast<nlohmann::json*>(lParam));
         if (payload && webInitialized_)
             webHost()->PostJson(*payload);
+        else if (payload)
+            debugMessage(L"Web message reached DockPanel before WebView2 became ready; payload discarded.");
         return 0;
     }
 
@@ -350,37 +352,49 @@ LRESULT DockPanel::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam) {
     }
 }
 
-void DockPanel::PostChunk(std::string text) {
-    if (!hwnd_ || !IsWindow(hwnd_))
+void DockPanel::PostChunk(const std::string& requestId, std::string text) {
+    if (!hwnd_ || !IsWindow(hwnd_)) {
+        debugMessage(L"Dropping stream chunk: docking HWND is unavailable.");
         return;
-
-    auto* payload = new (std::nothrow) std::string(std::move(text));
-    if (!payload)
-        return;
-
-    if (!PostMessageW(hwnd_, WM_NPPAI_STREAM_CHUNK, 0, reinterpret_cast<LPARAM>(payload)))
+    }
+    auto* payload = new (std::nothrow) nlohmann::json{
+        {"type", "chunk"}, {"requestId", requestId}, {"text", std::move(text)}
+    };
+    if (!payload) { debugMessage(L"Cannot allocate stream chunk message."); return; }
+    if (!PostMessageW(hwnd_, WM_NPPAI_WEB_MESSAGE, 0, reinterpret_cast<LPARAM>(payload))) {
         delete payload;
+        debugMessage(L"PostMessageW failed for stream chunk.");
+    }
 }
 
-void DockPanel::PostDone(bool ok, std::string message) {
-    if (!hwnd_ || !IsWindow(hwnd_))
+void DockPanel::PostDone(const std::string& requestId, bool ok, std::string message) {
+    if (!hwnd_ || !IsWindow(hwnd_)) {
+        debugMessage(L"Cannot post request completion: docking HWND is unavailable.");
         return;
-
-    auto* payload = new (std::nothrow) std::string(std::move(message));
-    if (!payload)
-        return;
-
-    if (!PostMessageW(hwnd_, WM_NPPAI_STREAM_DONE, ok ? 1 : 0, reinterpret_cast<LPARAM>(payload)))
+    }
+    auto* payload = new (std::nothrow) nlohmann::json{
+        {"type", "done"}, {"requestId", requestId}, {"ok", ok}, {"message", std::move(message)}
+    };
+    if (!payload) { debugMessage(L"Cannot allocate request completion message."); return; }
+    if (!PostMessageW(hwnd_, WM_NPPAI_WEB_MESSAGE, 0, reinterpret_cast<LPARAM>(payload))) {
         delete payload;
+        debugMessage(L"PostMessageW failed for request completion.");
+    }
 }
 
 
 void DockPanel::PostWebMessage(nlohmann::json value) {
-    if (!hwnd_ || !IsWindow(hwnd_))
+    if (!hwnd_ || !IsWindow(hwnd_)) {
+        debugMessage(L"Cannot post WebView message: docking HWND is unavailable.");
         return;
+    }
     auto* payload = new (std::nothrow) nlohmann::json(std::move(value));
-    if (!payload)
+    if (!payload) {
+        debugMessage(L"Cannot allocate WebView message payload.");
         return;
-    if (!PostMessageW(hwnd_, WM_NPPAI_WEB_MESSAGE, 0, reinterpret_cast<LPARAM>(payload)))
+    }
+    if (!PostMessageW(hwnd_, WM_NPPAI_WEB_MESSAGE, 0, reinterpret_cast<LPARAM>(payload))) {
         delete payload;
+        debugMessage(L"PostMessageW failed for WebView message.");
+    }
 }

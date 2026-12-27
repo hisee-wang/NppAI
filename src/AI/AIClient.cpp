@@ -107,18 +107,19 @@ std::string endpoint(const ModelConfig& model) {
 } // namespace
 
 void AIClient::Start(const ModelConfig& model, std::vector<ChatMessage> messages,
-                     std::atomic_bool* cancel, ChunkCallback chunk, DoneCallback done) {
-    std::thread([model, messages = std::move(messages), cancel,
+                     std::atomic_bool* cancel, std::string requestId,
+                     ChunkCallback chunk, DoneCallback done) {
+    std::thread([model, messages = std::move(messages), cancel, requestId = std::move(requestId),
                  chunk = std::move(chunk), done = std::move(done)]() mutable {
         const auto started = std::chrono::steady_clock::now();
-        aiLog("Request started; messages=" + std::to_string(messages.size()) + "; stream=true");
+        aiLog("Request started; request_id=" + requestId + "; messages=" + std::to_string(messages.size()) + "; stream=true");
         auto finish = [&](bool ok, const std::string& error) {
             const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - started).count();
             aiLog(std::string("Request finished; result=") + (ok ? "success" : "failure") +
                   "; elapsed_ms=" + std::to_string(elapsed) +
-                  (error.empty() ? "" : "; error=" + error));
-            if (done) done(ok, error);
+                  "; request_id=" + requestId + (error.empty() ? "" : "; error=" + error));
+            if (done) done(requestId, ok, error);
         };
 
         CURL* curl = curl_easy_init();
@@ -144,7 +145,7 @@ void AIClient::Start(const ModelConfig& model, std::vector<ChatMessage> messages
         const std::string key = to8(model.apiKey);
         if (!key.empty()) headers = curl_slist_append(headers, ("Authorization: Bearer " + key).c_str());
 
-        StreamContext context(chunk, cancel);
+        StreamContext context([&](const std::string& text) { if (chunk) chunk(requestId, text); }, cancel);
         curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
         curl_easy_setopt(curl, CURLOPT_POSTFIELDS, payload.c_str());
@@ -162,23 +163,26 @@ void AIClient::Start(const ModelConfig& model, std::vector<ChatMessage> messages
         context.parser.Finish();
         curl_off_t downloaded = 0; curl_easy_getinfo(curl, CURLINFO_SIZE_DOWNLOAD_T, &downloaded);
         const bool cancelled = cancel && cancel->load();
-        aiLog("HTTP response; status=" + std::to_string(status) +
+        aiLog("HTTP response; request_id=" + requestId + "; status=" + std::to_string(status) +
               "; curl=" + std::string(curl_easy_strerror(rc)) +
               "; received_bytes=" + std::to_string(context.receivedBytes) +
               "; curl_download_bytes=" + std::to_string((long long)downloaded));
-        aiLog("SSE summary; events=" + std::to_string(context.parser.EventCount()) +
+        aiLog("SSE summary; request_id=" + requestId + "; events=" + std::to_string(context.parser.EventCount()) +
               "; content_chunks=" + std::to_string(context.parser.ContentChunkCount()) +
               "; content_bytes=" + std::to_string(context.parser.ContentBytes()) +
               "; parse_errors=" + std::to_string(context.parser.ParseErrorCount()) +
               "; done_marker=" + (context.parser.SawDone() ? "yes" : "no"));
-        if (!context.parser.LastError().empty()) aiLog("SSE detail: " + context.parser.LastError());
+        if (!context.parser.LastError().empty()) aiLog("SSE detail; request_id=" + requestId + ": " + context.parser.LastError());
 
         std::string error;
         bool ok = rc == CURLE_OK && status >= 200 && status < 300 &&
                   context.parser.ContentBytes() > 0 && context.parser.LastError().empty() && !cancelled;
         if (cancelled) error = "Request cancelled.";
         else if (rc != CURLE_OK) error = curl_easy_strerror(rc);
-        else if (status < 200 || status >= 300) error = "HTTP status " + std::to_string(status);
+        else if (status == 401 || status == 403) error = "API authentication failed (HTTP " + std::to_string(status) + "). Check the API Key and permissions.";
+        else if (status == 429) error = "The API rate limit or quota was exceeded (HTTP 429). Try again later or check your account quota.";
+        else if (status >= 500) error = "The AI service returned a server error (HTTP " + std::to_string(status) + "). Try again later.";
+        else if (status < 200 || status >= 300) error = "The API returned HTTP " + std::to_string(status) + ".";
         else if (!context.parser.LastError().empty()) error = context.parser.LastError();
         else if (context.parser.ContentBytes() == 0)
             error = "The API request completed but returned no readable assistant content. See ai-client.log.";
@@ -188,7 +192,7 @@ void AIClient::Start(const ModelConfig& model, std::vector<ChatMessage> messages
     }).detach();
 }
 
-void AIClient::TestConnection(const ModelConfig& model, DoneCallback done) {
+void AIClient::TestConnection(const ModelConfig& model, std::function<void(bool, const std::string&)> done) {
     // Keep the existing non-streaming test path. It intentionally uses the same
     // TLS bundle configuration as Start().
     std::thread([model, done = std::move(done)]() mutable {

@@ -2,6 +2,8 @@
   'use strict';
   const $ = id => document.getElementById(id);
   let history = [], attachments = [], busy = false;
+  let currentRequestId = null, lastUserMessage = null, lastAssistantRaw = '';
+  const newRequestId = () => (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('nppai-' + Date.now() + '-' + Math.random().toString(16).slice(2));
   let models = [], activeModel = 0, editingIndex = -1;
 
   const sendHost = message => {
@@ -183,6 +185,12 @@
   
       box.appendChild(label);
       box.appendChild(bubble);
+      if (role === 'assistant') {
+        const tools = document.createElement('div');
+        tools.className = 'message-tools';
+        tools.innerHTML = '<button type="button" class="copy-answer">复制全文</button><button type="button" class="regenerate-answer">重新生成</button>';
+        box.appendChild(tools);
+      }
   
       $('messages').appendChild(box);
       $('messages').scrollTop = $('messages').scrollHeight;
@@ -197,18 +205,47 @@
       e.preventDefault(); attachments.splice(Number(a.dataset.i),1); redrawAttachments();
     });
   }
+  function beginRequest(userText, displayText, addUser) {
+    if (busy) return;
+    if (addUser) {
+      history.push({role:'user', content:userText});
+      add('user', displayText);
+      lastUserMessage = userText;
+    }
+    const bubble = add('assistant','');
+    window.__nppaiCurrent = bubble;
+    currentRequestId = newRequestId();
+    bubble.dataset.requestId = currentRequestId;
+    busy = true;
+    $('send').disabled = true;
+    $('stop').disabled = false;
+    $('status').textContent = '正在生成...';
+    sendHost({type:'send', requestId:currentRequestId, messages:history});
+  }
   function doSend() {
     const question = $('prompt').value.trim();
     if (!question || busy) return;
     const context = attachments.map(a => '[Context: ' + a.label + ']\n' + a.content).join('\n\n');
     const userText = (context ? context + '\n\n' : '') + question;
-    history.push({role:'user',content:userText});
-    add('user', question + (attachments.length ? '\n\n已附加 ' + attachments.length + ' 项上下文' : ''));
-    attachments = []; redrawAttachments(); $('prompt').value = '';
-    const bubble = add('assistant','');
-    window.__nppaiCurrent = bubble;
-    busy = true; $('status').textContent = '正在生成...';
-    sendHost({type:'send',messages:history});
+    const displayText = question + (attachments.length ? '\n\n已附加 ' + attachments.length + ' 项上下文' : '');
+    attachments = []; redrawAttachments(); $('prompt').value = ''; autoGrowPrompt();
+    beginRequest(userText, displayText, true);
+  }
+  function regenerate() {
+    if (busy || !lastUserMessage) return;
+    // Remove the previous assistant turn from the conversation before retrying.
+    while (history.length && history[history.length - 1].role === 'assistant') history.pop();
+    const old = $('messages').querySelectorAll('.message');
+    if (old.length) {
+      const last = old[old.length - 1];
+      if (last.querySelector('.role')?.textContent === 'NppAI') last.remove();
+    }
+    beginRequest(lastUserMessage, '重新生成上一条回答', false);
+  }
+  function autoGrowPrompt() {
+    const el = $('prompt');
+    el.style.height = 'auto';
+    el.style.height = Math.min(el.scrollHeight, 180) + 'px';
   }
   function showSettings() {
     $('settingsOverlay').classList.remove('hidden');
@@ -294,6 +331,15 @@
   }
 
   $('messages').addEventListener('click', e => {
+    const answerCopy = e.target.closest('.copy-answer');
+    if (answerCopy) {
+      const bubble = answerCopy.closest('.message')?.querySelector('.bubble');
+      const raw = bubble?.dataset.raw || '';
+      if (!raw) return;
+      copyText(raw, answerCopy, '复制全文');
+      return;
+    }
+    if (e.target.closest('.regenerate-answer')) { regenerate(); return; }
     const button = e.target.closest('.copy-code');
     if (!button) return;
     try {
@@ -308,27 +354,34 @@
       button.textContent = '复制失败';
     }
   });
-  function fallbackCopy(text, button) {
+  function copyText(text, button, originalLabel) {
+    const done = () => { button.textContent = '已复制'; setTimeout(() => button.textContent = originalLabel, 1200); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, button, originalLabel));
+    } else fallbackCopy(text, button, originalLabel);
+  }
+  function fallbackCopy(text, button, originalLabel = '复制') {
     const area = document.createElement('textarea');
     area.value = text; area.style.position = 'fixed'; area.style.opacity = '0';
     document.body.appendChild(area); area.select();
     try {
       document.execCommand('copy');
       button.textContent = '已复制';
-      setTimeout(() => button.textContent = '复制', 1200);
+      setTimeout(() => button.textContent = originalLabel, 1200);
     } catch (_) { button.textContent = '复制失败'; }
     area.remove();
   }
 
   $('send').onclick = doSend;
+  $('prompt').addEventListener('input', autoGrowPrompt);
   $('prompt').addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); doSend(); }
   });
-  $('stop').onclick = () => sendHost({type:'stop'});
+  $('stop').onclick = () => { if (busy) { $('status').textContent = '正在停止...'; sendHost({type:'stop', requestId:currentRequestId}); } };
   $('selection').onclick = () => sendHost({type:'addSelection'});
   $('document').onclick = () => sendHost({type:'addDocument'});
   $('file').onclick = () => alert('文件选择器将在后续版本接入；当前可先将文件内容复制到上下文。');
-  $('clear').onclick = () => { history=[]; $('messages').innerHTML=''; };
+  $('clear').onclick = () => { if (busy) return; history=[]; lastUserMessage=null; lastAssistantRaw=''; $('messages').innerHTML=''; };
   $('settings').onclick = showSettings;
   $('settingsClose').onclick = hideSettings;
   $('settingsOverlay').addEventListener('click', e => { if (e.target === $('settingsOverlay')) hideSettings(); });
@@ -345,6 +398,7 @@
     chrome.webview.addEventListener('message', event => {
       const d = event.data;
       if (d.type === 'chunk') {
+        if (d.requestId && d.requestId !== currentRequestId) return;
         const bubble = window.__nppaiCurrent;
         if (bubble) {
           const raw = (bubble.dataset.raw || '') + d.text;
@@ -352,12 +406,14 @@
           $('messages').scrollTop = $('messages').scrollHeight;
         }
       } else if (d.type === 'done') {
-        busy = false;
+        if (d.requestId && d.requestId !== currentRequestId) return;
+        busy = false; $('send').disabled = false; $('stop').disabled = true;
         const bubble = window.__nppaiCurrent;
         const answer = bubble ? (bubble.dataset.raw || '') : '';
         if (d.ok && answer.trim()) {
           $('status').textContent = '完成';
           history.push({role:'assistant',content:answer});
+          lastAssistantRaw = answer;
         } else {
           const reason = d.message || (answer.trim()
             ? 'AI 请求未能正常完成。'
@@ -369,6 +425,7 @@
           }
         }
         window.__nppaiCurrent = null;
+        currentRequestId = null;
       } else if (d.type === 'context') {
         attachments.push({label:d.label,content:d.content}); redrawAttachments();
       } else if (d.type === 'models') {

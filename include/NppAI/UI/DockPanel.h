@@ -18,8 +18,8 @@ public:
     HWND Handle() const { return hwnd_; }
     bool IsRegistered() const { return registered_; }
 
-    void PostChunk(std::string text);
-    void PostDone(bool ok, std::string message);
+    void PostChunk(const std::string& requestId, std::string text);
+    void PostDone(const std::string& requestId, bool ok, std::string message);
     void PostWebMessage(nlohmann::json value);
     void SetWebViewState(bool ready, const std::wstring& error = L"");
 

@@ -52,6 +52,9 @@ static const IID IID_NppAI_NavigationCompletedHandler =
 
 namespace {
 std::atomic_bool g_cancel{false};
+std::atomic_bool g_request_active{false};
+std::mutex g_request_mutex;
+std::string g_active_request_id;
 
 std::wstring logFilePath() {
     wchar_t root[MAX_PATH]{};
@@ -430,9 +433,13 @@ void WebViewHost::Navigate(const std::wstring& path) {
 }
 
 void WebViewHost::PostJson(const nlohmann::json& value) {
-  if (!webview_) return;
+  if (!webview_ || !ready_ || closing_) {
+      logLine(L"PostJson skipped: WebView2 is not ready or is closing.");
+      return;
+  }
   std::wstring text = widen(value.dump());
-  webview_->PostWebMessageAsJson(text.c_str());
+  const HRESULT hr = webview_->PostWebMessageAsJson(text.c_str());
+  if (FAILED(hr)) logLine(hrText(L"PostWebMessageAsJson failed", hr));
 }
 void WebViewHost::Close() {
     closing_ = true;
@@ -491,6 +498,16 @@ void WebViewHost::OnMessage(const std::wstring& text) {
         const std::string type = j.value("type", "");
 
         if (type == "send") {
+            const std::string requestId = j.value("requestId", std::string());
+            if (g_request_active.exchange(true)) {
+                PostJson({{"type", "done"}, {"requestId", requestId}, {"ok", false},
+                          {"message", "Another AI request is still running. Wait for it to finish or stop it first."}});
+                return;
+            }
+            {
+                std::lock_guard<std::mutex> lock(g_request_mutex);
+                g_active_request_id = requestId;
+            }
             g_cancel = false;
             std::vector<ChatMessage> messages;
             messages.push_back({"system", "You are a helpful programming assistant. Answer in the user's language. Do not claim to edit files."});
@@ -500,15 +517,25 @@ void WebViewHost::OnMessage(const std::wstring& text) {
             const auto models = config.Models();
             const int index = config.ActiveModel();
             if (models.empty()) {
-                DockPanel::Instance().PostDone(false, "No model configured. Open Model Settings first.");
+                DockPanel::Instance().PostDone(requestId, false, "No model configured. Open Model Settings first.");
+                { std::lock_guard<std::mutex> lock(g_request_mutex); g_active_request_id.clear(); }
+                g_request_active = false;
                 return;
             }
             AIClient::Start(models[std::min(index, static_cast<int>(models.size()) - 1)],
-                std::move(messages), &g_cancel,
-                [](const std::string& chunk) { DockPanel::Instance().PostChunk(chunk); },
-                [](bool ok, const std::string& error) { DockPanel::Instance().PostDone(ok, error); });
+                std::move(messages), &g_cancel, requestId,
+                [requestId](const std::string& id, const std::string& chunk) {
+                    DockPanel::Instance().PostChunk(id.empty() ? requestId : id, chunk);
+                },
+                [requestId](const std::string& id, bool ok, const std::string& error) {
+                    DockPanel::Instance().PostDone(id.empty() ? requestId : id, ok, error);
+                    { std::lock_guard<std::mutex> lock(g_request_mutex); if (g_active_request_id == requestId) g_active_request_id.clear(); }
+                    g_request_active = false;
+                });
         } else if (type == "stop") {
-            g_cancel = true;
+            const std::string stopId = j.value("requestId", std::string());
+            std::lock_guard<std::mutex> lock(g_request_mutex);
+            if (!stopId.empty() && stopId == g_active_request_id) g_cancel = true;
         } else if (type == "addSelection") {
             const auto selected = EditorContext::SelectedText(g_nppData._scintillaMainHandle);
             PostJson({{"type", "context"}, {"label", "Selection"}, {"content", narrow(selected)}});
