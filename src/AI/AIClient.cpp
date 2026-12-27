@@ -77,8 +77,9 @@ bool configureTls(CURL* curl, std::string& error) {
 struct StreamContext {
     SSEParser parser;
     std::atomic_bool* cancel;
-    size_t receivedBytes = 0;
-    StreamContext(AIClient::ChunkCallback callback, std::atomic_bool* flag)
+
+    StreamContext(SSEParser::Callback callback,
+                  std::atomic_bool* flag)
         : parser(std::move(callback)), cancel(flag) {}
 };
 
