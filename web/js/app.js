@@ -352,11 +352,23 @@
           $('messages').scrollTop = $('messages').scrollHeight;
         }
       } else if (d.type === 'done') {
-        busy = false; $('status').textContent = d.ok ? '完成' : (d.message || '请求失败');
-        if (window.__nppaiCurrent) {
-          history.push({role:'assistant',content:window.__nppaiCurrent.dataset.raw || ''});
-          window.__nppaiCurrent = null;
+        busy = false;
+        const bubble = window.__nppaiCurrent;
+        const answer = bubble ? (bubble.dataset.raw || '') : '';
+        if (d.ok && answer.trim()) {
+          $('status').textContent = '完成';
+          history.push({role:'assistant',content:answer});
+        } else {
+          const reason = d.message || (answer.trim()
+            ? 'AI 请求未能正常完成。'
+            : '请求已结束，但没有收到 AI 回复内容。请检查 %LOCALAPPDATA%\NppAI\logs\ai-client.log。');
+          $('status').textContent = d.ok ? '未收到回答' : '请求失败';
+          if (bubble) {
+            bubble.innerHTML = '<div class=\"response-warning\">' + esc(reason) + '</div>';
+            bubble.dataset.raw = '';
+          }
         }
+        window.__nppaiCurrent = null;
       } else if (d.type === 'context') {
         attachments.push({label:d.label,content:d.content}); redrawAttachments();
       } else if (d.type === 'models') {
