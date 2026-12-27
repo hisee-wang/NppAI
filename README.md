@@ -1,27 +1,33 @@
 # NppAI for Notepad++
 
-  NppAI is an AI assistant plugin for Notepad++.
-
-  ## Features
-  - OpenAI-compatible API support.
-  - DeepSeek API integration.
-  - Multiple model configuration and switching.
-  - Streaming AI responses.
-  - Markdown rendering, including tables and code blocks.
-  - Code block copy support.
-  - Selected text and current document context.
-  - WebView2-based chat interface.
-  - Automatic SSL CA certificate deployment.
+**NppAI** is an AI assistant plugin for **Notepad++ (Windows x64)**. It brings an AI chat panel into the editor and supports OpenAI-compatible chat-completions APIs, including DeepSeek.
 
 <img width="1200" height="auto" alt="image" src="https://github.com/user-attachments/assets/a105b0e4-91f3-443b-b1b7-252d377f6d2a" />
 
 <img width="1200" height="auto" alt="image" src="https://github.com/user-attachments/assets/867f59d0-0fe8-49c8-afe2-f96e79e3e8be" />
 
+## Features
 
+<<<<<<< HEAD
+=======
+- Configure multiple AI models and switch between them.
+- Stream AI responses in real time.
+- Include selected text and current-document context.
+- Render Markdown, including tables and fenced code blocks.
+- Copy code blocks and complete AI responses.
+- Regenerate the latest assistant response.
+- Configure and test model connections from the plugin UI.
+- Keep model configuration and diagnostic logs outside the plugin installation directory.
+
+>>>>>>> 7f7b7a1 (Prepare NppAI V1.02 release)
 ## Requirements
-- Windows x64
-- Notepad++ 64-bit
-- Microsoft Edge WebView2 Runtime
+
+- Windows x64.
+- Notepad++ 64-bit.
+- Microsoft Edge WebView2 Runtime (Evergreen). Install it if it is not already present.
+- An API endpoint and API key for an OpenAI-compatible chat-completions service.
+
+The release package includes the plugin's required MinGW runtime DLL dependencies and `cacert.pem`. Users do **not** need to install MSYS2 or a compiler.
 
 Based on the current NppAI architecture, the main dependencies are as follows.
 
@@ -63,20 +69,68 @@ Stores runtime diagnostic logs.
 ```
 
 ## Installation
-1. Download `NppAI-Windows-x64.zip`.
-2. Extract the `NppAI` folder.
-3. Copy it into the Notepad++ `plugins` directory.
+
+1. Close Notepad++.
+2. Download the `NppAI-Windows-x64.zip` asset from the [GitHub Releases](https://github.com/hisee-wang/NppAI/releases) page.
+3. Extract the archive. It should contain an `NppAI` plugin folder.
+4. Copy that folder into the Notepad++ `plugins` directory. A typical installation path is:
+   `C:\Program Files\Notepad++\plugins\NppAI\`
+5. Start Notepad++. Open **Plugins → NppAI → Model Settings...** and configure the provider, API base URL, API key and model name.
+6. Open **Plugins → NppAI → Show NppAI** to start chatting.
+
+If Windows denies permission when copying under `C:\Program Files`, approve the administrator prompt.
+
+## Upgrade
+
+1. Close every Notepad++ process.
+2. Back up the existing `plugins\NppAI` folder if desired.
+3. Replace the plugin's `NppAI` folder with the one from the new release.
 4. Restart Notepad++.
-5. Configure your AI model under Plugins → NppAI → Model settings.
 
-## Important
+NppAI stores model configuration and logs outside the plugin directory. Replacing the plugin folder should therefore preserve these user files. Do not manually delete the user-data directories when upgrading.
 
-The deployment job now needs outbound HTTPS access to `curl.se` when packaging. If that download fails, deployment deliberately fails instead of publishing a plugin package without its CA bundle.
+## User data and logs
 
+Model configuration:
 
-## V1.01 UI refinements
+`%APPDATA%\NppAI\models.json`
 
-- Built-in safe Markdown rendering; no external JS library required.
-- Fixed horizontal overflow in chat messages; code blocks scroll independently.
-- Added copy buttons to fenced code blocks.
-- Updated About dialog version to 1.01.
+Diagnostic logs:
+
+`%LOCALAPPDATA%\NppAI\logs\webview.log`
+
+`%LOCALAPPDATA%\NppAI\logs\ai-client.log`
+
+The model configuration currently contains the API key. Treat this file as sensitive and do not share it publicly.
+
+## Troubleshooting
+
+### The NppAI panel is blank or WebView2 fails to initialize
+
+- Confirm that Microsoft Edge WebView2 Runtime (Evergreen) is installed.
+- Restart Notepad++ after installing the runtime.
+- Check `%LOCALAPPDATA%\NppAI\logs\webview.log`.
+
+Official WebView2 download: https://developer.microsoft.com/microsoft-edge/webview2/
+
+### TLS / SSL CA certificate errors
+
+- Confirm that `cacert.pem` exists in the installed `plugins\NppAI` directory.
+- Reinstall the complete release package rather than copying only `NppAI.dll`.
+- Check `%LOCALAPPDATA%\NppAI\logs\ai-client.log`.
+
+### AI request or API errors
+
+- Verify the API base URL, API key and model name in Model Settings.
+- Confirm that the provider supports the OpenAI-compatible `/chat/completions` endpoint.
+- Check the HTTP status and request diagnostics in `ai-client.log`.
+- Never post your API key or an unredacted `models.json` in an issue.
+
+## Build from source
+
+See the repository's build scripts and workflow. The supported build environment is Windows x64 with MSYS2 UCRT64, CMake and Ninja. End users installing the release ZIP do not need this toolchain.
+
+## Project
+
+- Repository: https://github.com/hisee-wang/NppAI
+- Releases: https://github.com/hisee-wang/NppAI/releases

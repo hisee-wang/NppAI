@@ -14,7 +14,7 @@ FuncItem g_items[4]{};
 ShortcutKey g_shortcut{true, true, false, 'I'};
 
 constexpr const wchar_t* kPluginName = L"NppAI";
-constexpr const wchar_t* kPluginVersion = L"1.01";
+constexpr const wchar_t* kPluginVersion = L"1.02";
 constexpr const wchar_t* kGitHubUrl =
     L"https://github.com/hisee-wang/NppAI";
 
@@ -46,21 +46,23 @@ void AboutNppAI()
     swprintf(
         message,
         1024,
-        L"NppAI - AI Assistant for Notepad++\n\n"
-        L"Version: %ls\n"
-        L"Architecture: Windows x64\n"
-        L"Interface: Microsoft WebView2\n"
-        L"Model API: OpenAI-compatible API\n\n"
-        L"Features:\n"
-        L"  - Multiple AI model configurations\n"
-        L"  - Local and remote model support\n"
-        L"  - Code selection context\n"
-        L"  - Document context\n"
-        L"  - Markdown response rendering\n"
-        L"  - Streaming AI responses\n\n"
-        L"Project:\n"
+        L"NppAI - AI Assistant for Notepad++\n"
+        L"Your AI coding companion inside Notepad++.\n\n"
+        L"Version: %ls (Windows x64)\n"
+        L"Platform: Notepad++ 64-bit\n"
+        L"Web interface: Microsoft Edge WebView2\n"
+        L"API compatibility: OpenAI-compatible chat completions\n\n"
+        L"FEATURES\n"
+        L"  - Configure and switch between AI models\n"
+        L"  - Stream responses in real time\n"
+        L"  - Include selected text and document context\n"
+        L"  - Render Markdown, tables and code blocks\n"
+        L"  - Copy code and complete AI responses\n"
+        L"  - Regenerate the latest response\n"
+        L"  - Request diagnostics and application logs\n\n"
+        L"PROJECT & SUPPORT\n"
         L"%ls\n\n"
-        L"Copyright (c) 2026 NppAI",
+        L"Copyright (c) 2026 NppAI contributors",
         kPluginVersion,
         kGitHubUrl
     );
