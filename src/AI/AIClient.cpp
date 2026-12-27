@@ -78,9 +78,13 @@ struct StreamContext {
     SSEParser parser;
     std::atomic_bool* cancel;
 
+    // 接收的原始 SSE 数据字节数
+    size_t receivedBytes = 0;
+
     StreamContext(SSEParser::Callback callback,
                   std::atomic_bool* flag)
-        : parser(std::move(callback)), cancel(flag) {}
+        : parser(std::move(callback)),
+          cancel(flag) {}
 };
 
 size_t streamWrite(char* data, size_t size, size_t count, void* user) {
