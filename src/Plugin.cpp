@@ -60,8 +60,9 @@ void AboutNppAI()
         L"  - Copy code and complete AI responses\n"
         L"  - Regenerate the latest response\n"
         L"  - Request diagnostics and application logs\n\n"
-        L"PROJECT & SUPPORT\n"
+        L"Open Source Software · Windows x64\n"
         L"%ls\n\n"
+		L"Developed by H.Q.Wang <hiseewang@gmail.com>\n"
         L"Copyright (c) 2026 NppAI contributors",
         kPluginVersion,
         kGitHubUrl
